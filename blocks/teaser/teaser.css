@@ -1,0 +1,33 @@
+.pwts-teaser {
+	display: block;
+}
+
+.pwts-teaser__link {
+	color: inherit;
+	display: block;
+	text-decoration: none;
+}
+
+.pwts-teaser__link:focus-visible {
+	border-radius: 4px;
+	outline: 2px solid currentcolor;
+	outline-offset: 3px;
+}
+
+.pwts-teaser-notice {
+	background: #fff8e5;
+	border: 1px solid #e6c675;
+	border-inline-start: 4px solid #dba617;
+	border-radius: 4px;
+	color: #1e1e1e;
+	font-size: 13px;
+	line-height: 1.5;
+	margin: 0 0 12px;
+	padding: 12px 14px;
+}
+
+.pwts-teaser-notice--error {
+	background: #fcf0f1;
+	border-color: #e6a9ad;
+	border-inline-start-color: #cc1818;
+}

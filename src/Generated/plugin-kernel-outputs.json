@@ -1,0 +1,8 @@
+{
+    "_generated_by": "scripts/sync-plugin-kernel",
+    "schema_version": 1,
+    "outputs": [
+        "src/Generated/Console_Update_Client.php",
+        "src/Generated/Plugin_Kernel.php"
+    ]
+}

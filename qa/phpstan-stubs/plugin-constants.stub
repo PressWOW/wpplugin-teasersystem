@@ -1,0 +1,7 @@
+<?php
+
+define( 'PWTS_VERSION', '1.2.0' );
+define( 'PWTS_FILE', __FILE__ );
+define( 'PWTS_PATH', __DIR__ . '/../' );
+define( 'PWTS_URL', 'https://example.com/wp-content/plugins/presswow-teasersystem/' );
+define( 'PWTS_BASENAME', 'presswow-teasersystem/presswow-teasersystem.php' );

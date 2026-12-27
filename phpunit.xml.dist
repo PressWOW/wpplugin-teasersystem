@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<phpunit bootstrap="tests/bootstrap.php" colors="true">
+	<testsuites>
+		<testsuite name="PressWOW Teaser System Integration">
+			<directory>tests/phpunit</directory>
+		</testsuite>
+		<testsuite name="PressWOW Teaser System Unit">
+			<directory suffix="Test.php">qa/phpunittests/Unit</directory>
+		</testsuite>
+	</testsuites>
+	<coverage>
+		<include>
+			<file>presswow-teasersystem.php</file>
+			<directory suffix=".php">src</directory>
+			<directory suffix=".php">blocks</directory>
+		</include>
+		<exclude>
+			<directory>vendor</directory>
+			<directory>tests</directory>
+			<directory>qa</directory>
+			<directory>bin</directory>
+		</exclude>
+	</coverage>
+	<php>
+		<const name="WP_TESTS_FORCE_KNOWN_BUGS" value="1" />
+	</php>
+</phpunit>

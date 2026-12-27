@@ -1,0 +1,81 @@
+{
+    "name": "presswow/teasersystem",
+    "description": "Reusable teaser templates and dynamic teaser blocks for WordPress",
+    "type": "wordpress-plugin",
+    "license": "MIT",
+    "authors": [
+        {
+            "name": "PressWOW",
+            "homepage": "https://presswow.com"
+        }
+    ],
+    "require": {
+        "php": ">=8.5"
+    },
+    "require-dev": {
+        "dealerdirect/phpcodesniffer-composer-installer": "^1.2",
+        "php-stubs/wordpress-stubs": "7.2.*",
+        "phpcompatibility/phpcompatibility-wp": "^2.1",
+        "phpstan/phpstan": "^2.1",
+        "phpunit/phpunit": "^9.6",
+        "squizlabs/php_codesniffer": "^3.13.6",
+        "wp-coding-standards/wpcs": "^3.4.1",
+        "wp-phpunit/wp-phpunit": "^7.2",
+        "yoast/phpunit-polyfills": "^4.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "PressWOW\\TeaserSystem\\": "src/"
+        }
+    },
+    "scripts": {
+        "lint:php": "find . \\( -path './vendor/*' -o -path './node_modules/*' -o -path './.phpstan-cache/*' -o -path './.wp-env-home/*' -o -path './.worktrees/*' -o -path './.claude/worktrees/*' -o -path '*/build/*' -o -path './bin/*' \\) -prune -o -name '*.php' -print0 | xargs -0 -n 50 -P 4 php -l",
+        "phpcs": "phpcs --standard=phpcs.xml.dist",
+        "phpstan": "phpstan analyse --configuration=phpstan.neon.dist --memory-limit=-1",
+        "qa": [
+            "@validate:composer",
+            "@registry:check",
+            "@lint:php",
+            "@phpstan",
+            "@phpcs"
+        ],
+        "validate:composer": "composer validate --no-check-publish --no-check-lock --no-check-version",
+        "registry:check": "phpunit --configuration qa/phpunittests/phpunit.xml.dist --filter Generated_Registry_Test",
+        "test:integration": [
+            "Composer\\Config::disableProcessTimeout",
+            "npm run test:php --"
+        ],
+        "test:multilingual:polylang": "bash bin/run-multilingual-provider-matrix.sh polylang .wp-env.test.json -- bash bin/run-multilingual-wp-env-adapter.sh bash bin/run-multilingual-provider-phpunit.sh",
+        "test:multilingual:presswow-multilanguage": "bash bin/run-multilingual-provider-matrix.sh presswow-multilanguage .wp-env.test.json -- bash bin/run-multilingual-wp-env-adapter.sh bash bin/run-multilingual-provider-phpunit.sh",
+        "test:multilingual": [
+            "@test:multilingual:polylang",
+            "@test:multilingual:presswow-multilanguage"
+        ],
+        "test:php": "@test:integration",
+        "test:unit": "phpunit --configuration qa/phpunittests/phpunit.xml.dist",
+        "coverage:php": [
+            "Composer\\Config::disableProcessTimeout",
+            "bash bin/run-wp-env-coverage.sh"
+        ],
+        "test": [
+            "@test:unit",
+            "@test:integration"
+        ],
+        "ci:local": "php bin/build.php --security --dry-run",
+        "release:gate": [
+            "@qa",
+            "@test",
+            "@test:multilingual"
+        ]
+    },
+    "config": {
+        "allow-plugins": {
+            "dealerdirect/phpcodesniffer-composer-installer": true
+        },
+        "optimize-autoloader": true,
+        "platform": {
+            "php": "8.5.0"
+        },
+        "sort-packages": true
+    }
+}
