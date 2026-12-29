@@ -10,53 +10,34 @@ declare( strict_types=1 );
 namespace PressWOW\TeaserSystem\Admin;
 
 use PressWOW\TeaserSystem\Meta_Keys;
+use PressWOW\TeaserSystem\PostTypes\Teaser_Template_Post_Type;
 use PressWOW\TeaserSystem\REST\Teaser_Controller;
 use PressWOW\TeaserSystem\Services\Post_Type_Service;
 
-/**
- * Enqueues block editor assets.
- */
 class Editor_Assets {
 
-	/**
-	 * Constructor.
-	 *
-	 * @param Post_Type_Service $post_type_service Public post type service.
-	 */
 	public function __construct(
-		private Post_Type_Service $post_type_service
+		private readonly Post_Type_Service $post_type_service
 	) {}
 
-	/**
-	 * Register hooks.
-	 *
-	 * @return void
-	 */
 	public function register_hooks(): void {
 		add_action( 'enqueue_block_editor_assets', array( $this, 'enqueue' ) );
 	}
 
-	/**
-	 * Enqueue assets.
-	 *
-	 * @return void
-	 */
 	public function enqueue(): void {
-		$screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
-		if (
-			$screen instanceof \WP_Screen
-			&& 'post' === $screen->base
-			&& $this->post_type_service->is_public_post_type( (string) $screen->post_type )
-			&& current_user_can( 'upload_files' )
-		) {
+		$post_types      = $this->post_type_service->get_public_post_type_options();
+		$post_type_names = array_column( $post_types, 'name' );
+		$screen          = get_current_screen();
+
+		if ( $screen instanceof \WP_Screen && 'post' === $screen->base && in_array( (string) $screen->post_type, $post_type_names, true ) && current_user_can( 'upload_files' ) ) {
 			wp_enqueue_media();
 		}
 
 		$config = array(
 			'restNamespace'       => '/' . Teaser_Controller::NAMESPACE,
-			'postTypes'           => $this->post_type_service->get_public_post_type_options(),
-			'publicPostTypeNames' => $this->post_type_service->get_public_post_type_names(),
-			'templatePostType'    => 'pwts_template',
+			'postTypes'           => $post_types,
+			'publicPostTypeNames' => $post_type_names,
+			'templatePostType'    => Teaser_Template_Post_Type::POST_TYPE,
 			'metaKeys'            => array(
 				'assignedPostTypes' => Meta_Keys::ASSIGNED_POST_TYPES,
 				'defaultPostTypes'  => Meta_Keys::DEFAULT_POST_TYPES,
@@ -68,19 +49,9 @@ class Editor_Assets {
 			),
 		);
 
-		wp_register_script(
-			'pwts-editor-config',
-			false,
-			array(),
-			PWTS_VERSION,
-			true
-		);
+		wp_register_script( 'pwts-editor-config', false, array(), PWTS_VERSION, true );
 		wp_enqueue_script( 'pwts-editor-config' );
-		wp_add_inline_script(
-			'pwts-editor-config',
-			'window.pwtsEditorConfig = ' . wp_json_encode( $config, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT ) . ';',
-			'before'
-		);
+		wp_add_inline_script( 'pwts-editor-config', 'window.pwtsEditorConfig = ' . wp_json_encode( $config, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT ) . ';', 'before' );
 
 		wp_enqueue_script(
 			'pwts-editor',
@@ -93,12 +64,6 @@ class Editor_Assets {
 			)
 		);
 		wp_set_script_translations( 'pwts-editor', 'presswow-teasersystem', PWTS_PATH . 'languages' );
-
-		wp_enqueue_style(
-			'pwts-editor',
-			PWTS_URL . 'assets/css/editor.css',
-			array( 'wp-components', 'wp-theme' ),
-			PWTS_VERSION
-		);
+		wp_enqueue_style( 'pwts-editor', PWTS_URL . 'assets/css/editor.css', array( 'wp-components', 'wp-theme' ), PWTS_VERSION );
 	}
 }

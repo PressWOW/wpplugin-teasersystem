@@ -1,128 +1,53 @@
 /**
- * PressWOW Teaser System editor E2E tests.
+ * PressWOW Teaser System editor and admin E2E tests.
  *
  * @package PressWOW\TeaserSystem\Tests
  */
 
 const { test, expect } = require( '@wordpress/e2e-test-utils-playwright' );
+const {
+	TEMPLATE_REST_BASE,
+	attachRuntimeGuards,
+	createTemplate,
+	resetSite,
+} = require( './helpers' );
 
-const TEMPLATE_REST_BASE = 'pwts_template';
-const POLYLANG_PLUGIN = 'polylang/polylang.php';
-
-const TINY_PNG = Buffer.from(
-	'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=',
-	'base64'
-);
-
-async function activatePluginFile( requestUtils, plugin ) {
-	return requestUtils.rest( {
-		method: 'POST',
-		path: '/pwts-test/v1/plugins/activate',
-		data: { plugin },
-	} );
-}
-
-async function deactivatePluginFile( requestUtils, plugin ) {
-	return requestUtils.rest( {
-		method: 'POST',
-		path: '/pwts-test/v1/plugins/deactivate',
-		data: { plugin },
-	} );
-}
-
-async function expectPluginStatus( requestUtils, plugin, status ) {
-	const response = await requestUtils.rest( {
-		path: '/pwts-test/v1/plugins/status',
-		params: { plugin },
-	} );
-
-	expect( response.status ).toBe( status );
-}
-
-async function deleteTemplates( requestUtils ) {
-	const templates = await requestUtils.rest( {
-		path: `/wp/v2/${ TEMPLATE_REST_BASE }`,
-		params: {
-			context: 'edit',
-			per_page: 100,
-			status: 'publish,future,draft,pending,private,trash',
-		},
-	} );
-
-	await Promise.all(
-		templates.map( ( template ) =>
-			requestUtils.rest( {
-				method: 'DELETE',
-				path: `/wp/v2/${ TEMPLATE_REST_BASE }/${ template.id }`,
-				params: { force: true },
-			} )
-		)
+async function openTeaserDocumentPanel( editor, page ) {
+	await editor.openDocumentSettingsSidebar();
+	const toggle = page.locator(
+		'.pwts-document-panel button.components-panel__body-toggle'
 	);
-}
-
-async function createAssignedTemplate(
-	requestUtils,
-	title = 'E2E Assigned Template',
-	content = 'Editor block: %title%',
-	meta = {}
-) {
-	return requestUtils.rest( {
-		method: 'POST',
-		path: `/wp/v2/${ TEMPLATE_REST_BASE }`,
-		data: {
-			status: 'publish',
-			title,
-			content: `<!-- wp:paragraph --><p>${ content }</p><!-- /wp:paragraph --><!-- wp:paragraph --><p>%excerpt%</p><!-- /wp:paragraph -->`,
-			meta: {
-				_pwts_assigned_post_types: [ 'post' ],
-				_pwts_default_post_types: [ 'post' ],
-				_pwts_whole_clickable: true,
-				...meta,
-			},
-		},
-	} );
+	await expect( toggle ).toBeVisible();
+	if ( ( await toggle.getAttribute( 'aria-expanded' ) ) !== 'true' ) {
+		await toggle.click();
+	}
+	return page.locator( '.pwts-document-panel' );
 }
 
 async function chooseLinkedPostFromToolbar( page, editor, title ) {
 	await editor.clickBlockToolbarButton( 'Select linked post' );
-	await page.getByPlaceholder( 'Search for a post to tease…' ).fill( title );
+	await page
+		.locator(
+			'.block-editor-link-control input[role="combobox"], .block-editor-link-control__search-input input'
+		)
+		.first()
+		.fill( title );
 	await page.getByText( title ).last().click();
 }
 
-async function uploadPng( requestUtils, filename ) {
-	return requestUtils.rest( {
-		method: 'POST',
-		path: '/wp/v2/media',
-		multipart: {
-			file: {
-				name: filename,
-				mimeType: 'image/png',
-				buffer: TINY_PNG,
-			},
-		},
-	} );
-}
-
 test.describe( 'PressWOW Teaser System editor workflows', () => {
-	test.beforeEach( async ( { requestUtils } ) => {
-		await deactivatePluginFile( requestUtils, POLYLANG_PLUGIN );
-		await expectPluginStatus( requestUtils, POLYLANG_PLUGIN, 'inactive' );
-		await activatePluginFile(
-			requestUtils,
-			'presswow-teasersystem/presswow-teasersystem.php'
-		);
-		await requestUtils.deleteAllPages();
-		await requestUtils.deleteAllPosts();
-		await requestUtils.deleteAllMedia();
-		await deleteTemplates( requestUtils );
+	let guards;
+
+	test.beforeEach( async ( { page, requestUtils } ) => {
+		guards = attachRuntimeGuards( page );
+		await resetSite( requestUtils );
 	} );
 
-	test.afterEach( async ( { requestUtils } ) => {
-		await deactivatePluginFile( requestUtils, POLYLANG_PLUGIN );
-		await expectPluginStatus( requestUtils, POLYLANG_PLUGIN, 'inactive' );
+	test.afterEach( async () => {
+		guards.assertClean();
 	} );
 
-	test( 'persists teaser template assignments from the template document panel', async ( {
+	test( 'persists template panel assignments, hides status UI, and excludes teaser block from template inserter', async ( {
 		admin,
 		editor,
 		page,
@@ -135,41 +60,67 @@ test.describe( 'PressWOW Teaser System editor workflows', () => {
 			fullscreenMode: false,
 		} );
 
+		// Confirm inserter loaded real blocks and excluded pwts/teaser.
 		await page
 			.getByRole( 'button', { name: 'Block Inserter', exact: true } )
 			.click();
-		await expect( page.locator( '[data-type="pwts/teaser"]' ) ).toHaveCount(
-			0
-		);
-		await page
-			.getByRole( 'button', { name: 'Block Inserter', exact: true } )
-			.click();
-
-		await editor.openDocumentSettingsSidebar();
-		await page.getByRole( 'button', { name: 'Teaser', exact: true } ).click();
 		await expect(
-			page.getByText( 'Assign this template to public post types.' )
+			page.locator( '.editor-block-list-item-paragraph' )
 		).toBeVisible();
+		await expect(
+			page.locator( '.editor-block-list-item-pwts-teaser' )
+		).toHaveCount( 0 );
+		await page
+			.getByRole( 'button', { name: 'Block Inserter', exact: true } )
+			.click();
 
-		await page.getByLabel( 'Post' ).nth( 0 ).check();
-		await page.getByLabel( 'Post' ).nth( 1 ).check();
-		await page.getByLabel( 'Whole teaser clickable' ).check();
+		// Default checkbox starts disabled until assigned; post-status panel is removed.
+		const panel = await openTeaserDocumentPanel( editor, page );
+		await expect( page.locator( '.editor-post-status' ) ).toHaveCount( 0 );
+		const assignedPost = panel
+			.locator( '#pwts-assigned-post-types input[type="checkbox"]' )
+			.first();
+		const defaultPost = panel
+			.locator( '#pwts-default-post-types input[type="checkbox"]' )
+			.first();
+
+		await expect( defaultPost ).toBeDisabled();
+		await assignedPost.check();
+		await expect( defaultPost ).toBeEnabled();
+		await defaultPost.check();
+		await panel.locator( '.components-form-toggle__input' ).check();
 
 		const templateId = await editor.publishPost();
-
 		expect( templateId ).toBeTruthy();
 
 		const template = await requestUtils.rest( {
 			path: `/wp/v2/${ TEMPLATE_REST_BASE }/${ templateId }`,
 			params: { context: 'edit' },
 		} );
-
 		expect( template.meta._pwts_assigned_post_types ).toContain( 'post' );
 		expect( template.meta._pwts_default_post_types ).toContain( 'post' );
 		expect( template.meta._pwts_whole_clickable ).toBe( true );
+
+		// Verify Template_Status_UI hides status views and badges on pwts_template list table only.
+		await createTemplate( requestUtils, {
+			title: 'E2E Draft List Template',
+			status: 'draft',
+		} );
+		await requestUtils.createPost( {
+			title: 'E2E Draft List Post',
+			status: 'draft',
+		} );
+
+		await admin.visitAdminPage( `edit.php?post_type=${ TEMPLATE_REST_BASE }` );
+		await expect( page.locator( '.subsubsub .publish' ) ).toHaveCount( 0 );
+		await expect( page.locator( '.subsubsub .draft' ) ).toHaveCount( 0 );
+		await expect( page.locator( '.post-state' ) ).toHaveCount( 0 );
+
+		await admin.visitAdminPage( 'edit.php' );
+		await expect( page.locator( '.post-state' ).first() ).toBeVisible();
 	} );
 
-	test( 'selects, removes, and reselects a linked post through the block toolbar', async ( {
+	test( 'picks, removes, and reselects a post, blocks preview link navigation, persists across reload, and renders on frontend', async ( {
 		admin,
 		editor,
 		page,
@@ -178,19 +129,19 @@ test.describe( 'PressWOW Teaser System editor workflows', () => {
 		const selectedPost = await requestUtils.createPost( {
 			status: 'publish',
 			title: 'E2E UI Picker Target',
-			excerpt: 'Chosen through the real toolbar picker.',
+			excerpt: 'Chosen through the toolbar picker.',
 		} );
-		await createAssignedTemplate(
-			requestUtils,
-			'E2E UI Default Template',
-			'Default UI template: %title%'
-		);
-		const manualTemplate = await createAssignedTemplate(
-			requestUtils,
-			'E2E UI Manual Template',
-			'Manual UI template: %title%',
-			{ _pwts_default_post_types: [] }
-		);
+		await createTemplate( requestUtils, {
+			title: 'E2E UI Default Template',
+			content:
+				'<!-- wp:paragraph --><p>Default UI template: %title%</p><!-- /wp:paragraph -->',
+		} );
+		const manualTemplate = await createTemplate( requestUtils, {
+			title: 'E2E UI Manual Template',
+			content:
+				'<!-- wp:paragraph --><p>Manual UI template: %title%</p><!-- /wp:paragraph -->',
+			meta: { _pwts_default_post_types: [] },
+		} );
 
 		await admin.createNewPost( {
 			postType: 'page',
@@ -200,36 +151,60 @@ test.describe( 'PressWOW Teaser System editor workflows', () => {
 		} );
 
 		await editor.insertBlock( { name: 'pwts/teaser' } );
-		await expect( editor.canvas.getByText( 'No post selected.' ) ).toBeVisible();
+		await expect(
+			editor.canvas.locator( '.pwts-editor-empty' )
+		).toBeVisible();
 
-		await chooseLinkedPostFromToolbar( page, editor, 'E2E UI Picker Target' );
+		await chooseLinkedPostFromToolbar(
+			page,
+			editor,
+			'E2E UI Picker Target'
+		);
 		await expect(
 			editor.canvas.locator( '[data-pwts-teaser]' )
 		).toContainText( 'Default UI template: E2E UI Picker Target' );
 
-		await editor.clickBlockToolbarButton( 'Remove linked post' );
-		await expect( editor.canvas.getByText( 'No post selected.' ) ).toBeVisible();
+		// Clicking a whole-clickable teaser link inside editor preview must not navigate away (CSS + JS guard).
+		const editorUrl = page.url();
+		const previewLink = editor.canvas.locator( 'a.pwts-teaser__link' );
+		await expect( previewLink ).toHaveCSS( 'pointer-events', 'none' );
+		await previewLink.click( { force: true } );
+		expect( page.url() ).toBe( editorUrl );
 
-		await chooseLinkedPostFromToolbar( page, editor, 'E2E UI Picker Target' );
-		const manualTemplateOption = page
+		await editor.clickBlockToolbarButton( 'Remove linked post' );
+		await expect(
+			editor.canvas.locator( '.pwts-editor-empty' )
+		).toBeVisible();
+
+		await chooseLinkedPostFromToolbar(
+			page,
+			editor,
+			'E2E UI Picker Target'
+		);
+		const manualOption = page
 			.locator( '.components-radio-control__option' )
 			.filter( { hasText: 'E2E UI Manual Template' } );
-		await manualTemplateOption.locator( 'input[type="radio"]' ).check();
+		await manualOption.locator( 'input[type="radio"]' ).check();
 
 		await expect(
 			editor.canvas.locator( '[data-pwts-teaser]' )
 		).toContainText( 'Manual UI template: E2E UI Picker Target' );
-
-		await expect.poll( () => editor.getEditedPostContent() ).toContain(
-			`"templateId":${ manualTemplate.id }`
-		);
+		await expect
+			.poll( () => editor.getEditedPostContent() )
+			.toContain( `"templateId":${ manualTemplate.id }` );
 
 		const pageId = await editor.publishPost();
+
+		// Reloading the saved page re-hydrates the block preview in the editor.
+		await admin.editPost( pageId );
+		await expect(
+			editor.canvas.locator( '[data-pwts-teaser]' )
+		).toContainText( 'Manual UI template: E2E UI Picker Target' );
+
 		const landingPage = await requestUtils.rest( {
 			path: `/wp/v2/pages/${ pageId }`,
 			params: { context: 'edit' },
 		} );
-
 		await page.goto( landingPage.link );
 
 		const teaser = page.locator( '[data-pwts-teaser]' );
@@ -241,34 +216,27 @@ test.describe( 'PressWOW Teaser System editor workflows', () => {
 			'data-pwts-template-id',
 			String( manualTemplate.id )
 		);
-		await expect( teaser ).toContainText( 'Manual UI template: E2E UI Picker Target' );
+		await expect( teaser ).toContainText(
+			'Manual UI template: E2E UI Picker Target'
+		);
 	} );
 
-	test( 'persists post-level teaser overrides and renders the post default template', async ( {
+	test( 'persists post-level overrides and post default template and renders them on the frontend', async ( {
 		admin,
 		editor,
 		page,
 		requestUtils,
 	} ) => {
-		await createAssignedTemplate(
-			requestUtils,
-			'E2E Global Default Template',
-			'Global default template: %title%'
-		);
-		const postDefaultTemplate = await requestUtils.rest( {
-			method: 'POST',
-			path: `/wp/v2/${ TEMPLATE_REST_BASE }`,
-			data: {
-				status: 'publish',
-				title: 'E2E Post Default Template',
-				content:
-					'<!-- wp:paragraph --><p>Post default template: %title% | %excerpt%</p><!-- /wp:paragraph -->',
-				meta: {
-					_pwts_assigned_post_types: [ 'post' ],
-					_pwts_default_post_types: [],
-					_pwts_whole_clickable: true,
-				},
-			},
+		await createTemplate( requestUtils, {
+			title: 'E2E Global Default Template',
+			content:
+				'<!-- wp:paragraph --><p>Global default: %title%</p><!-- /wp:paragraph -->',
+		} );
+		const postDefaultTemplate = await createTemplate( requestUtils, {
+			title: 'E2E Post Default Template',
+			content:
+				'<!-- wp:paragraph --><p>Post default: %title% | %excerpt%</p><!-- /wp:paragraph -->',
+			meta: { _pwts_default_post_types: [] },
 		} );
 		const selectedPost = await requestUtils.createPost( {
 			status: 'draft',
@@ -277,15 +245,12 @@ test.describe( 'PressWOW Teaser System editor workflows', () => {
 		} );
 
 		await admin.editPost( selectedPost.id );
-		await editor.openDocumentSettingsSidebar();
-		await page.getByRole( 'button', { name: 'Teaser', exact: true } ).click();
-		await page
-			.getByLabel( 'Default teaser template' )
+		const panel = await openTeaserDocumentPanel( editor, page );
+		await panel
+			.locator( 'select' )
 			.selectOption( String( postDefaultTemplate.id ) );
-		await page.getByLabel( 'Teaser title override' ).fill( 'E2E Override Title' );
-		await page
-			.getByLabel( 'Teaser excerpt override' )
-			.fill( 'E2E override excerpt.' );
+		await panel.locator( 'input[type="text"]' ).fill( 'E2E Override Title' );
+		await panel.locator( 'textarea' ).fill( 'E2E override excerpt.' );
 
 		await editor.publishPost();
 
@@ -293,11 +258,12 @@ test.describe( 'PressWOW Teaser System editor workflows', () => {
 			path: `/wp/v2/posts/${ selectedPost.id }`,
 			params: { context: 'edit' },
 		} );
-
 		expect( updatedPost.meta._pwts_default_template_id ).toBe(
 			postDefaultTemplate.id
 		);
-		expect( updatedPost.meta._pwts_title_override ).toBe( 'E2E Override Title' );
+		expect( updatedPost.meta._pwts_title_override ).toBe(
+			'E2E Override Title'
+		);
 		expect( updatedPost.meta._pwts_excerpt_override ).toBe(
 			'E2E override excerpt.'
 		);
@@ -316,111 +282,61 @@ test.describe( 'PressWOW Teaser System editor workflows', () => {
 			String( postDefaultTemplate.id )
 		);
 		await expect( teaser ).toContainText(
-			'Post default template: E2E Override Title | E2E override excerpt.'
+			'Post default: E2E Override Title | E2E override excerpt.'
 		);
-		await expect( teaser ).not.toContainText( 'Global default template:' );
+		await expect( teaser ).not.toContainText( 'Global default:' );
 	} );
 
-	test( 'renders a teaser image override from post meta on the frontend', async ( {
-		page,
-		requestUtils,
-	} ) => {
-		const originalImage = await uploadPng( requestUtils, 'pwts-original.png' );
-		const overrideImage = await uploadPng( requestUtils, 'pwts-override.png' );
-		const selectedPost = await requestUtils.createPost( {
-			status: 'publish',
-			title: 'E2E Image Override Target',
-			featured_media: originalImage.id,
-			meta: {
-				_pwts_image_override_id: overrideImage.id,
-			},
-		} );
-		const template = await requestUtils.rest( {
-			method: 'POST',
-			path: `/wp/v2/${ TEMPLATE_REST_BASE }`,
-			data: {
-				status: 'publish',
-				title: 'E2E Image Override Template',
-				content:
-					'<!-- wp:post-featured-image /--><!-- wp:paragraph --><p>Image override template: %title%</p><!-- /wp:paragraph -->',
-				meta: {
-					_pwts_assigned_post_types: [ 'post' ],
-					_pwts_default_post_types: [ 'post' ],
-					_pwts_whole_clickable: false,
-				},
-			},
-		} );
-		const landingPage = await requestUtils.createPage( {
-			status: 'publish',
-			title: 'E2E Image Override Landing Page',
-			content: `<!-- wp:pwts/teaser {"postId":${ selectedPost.id },"templateId":${ template.id }} /-->`,
-		} );
-
-		await page.goto( landingPage.link );
-
-		const image = page.locator( '[data-pwts-teaser] img' );
-		await expect( image ).toHaveAttribute( 'src', overrideImage.source_url );
-	} );
-
-	test( 'shows editor status messages for missing posts and invalid template states', async ( {
+	test( 'displays distinct editor status warnings for unassigned post types, draft targets, and mismatched templates', async ( {
 		admin,
 		editor,
 		requestUtils,
 	} ) => {
-		const postWithoutTemplate = await requestUtils.createPost( {
+		const publishedPost = await requestUtils.createPost( {
 			status: 'publish',
-			title: 'E2E No Template Target',
+			title: 'E2E Status Target',
 		} );
 		const draftPost = await requestUtils.createPost( {
 			status: 'draft',
-			title: 'E2E Draft Warning Target',
+			title: 'E2E Draft Status Target',
 		} );
-		const availableTemplate = await createAssignedTemplate(
-			requestUtils,
-			'E2E Available Status Template',
-			'Available status template: %title%'
-		);
-		const pageOnlyTemplate = await requestUtils.rest( {
-			method: 'POST',
-			path: `/wp/v2/${ TEMPLATE_REST_BASE }`,
-			data: {
-				status: 'publish',
-				title: 'E2E Page Only Template',
-				content:
-					'<!-- wp:paragraph --><p>Page only template: %title%</p><!-- /wp:paragraph -->',
-				meta: {
-					_pwts_assigned_post_types: [ 'page' ],
-					_pwts_default_post_types: [],
-					_pwts_whole_clickable: false,
-				},
-			},
+		const availableTemplate = await createTemplate( requestUtils, {
+			title: 'E2E Available Template',
+			content:
+				'<!-- wp:paragraph --><p>Available: %title%</p><!-- /wp:paragraph -->',
+			meta: { _pwts_assigned_post_types: [], _pwts_default_post_types: [] },
 		} );
-
-		await requestUtils.rest( {
-			method: 'POST',
-			path: `/wp/v2/${ TEMPLATE_REST_BASE }/${ availableTemplate.id }`,
-			data: {
-				meta: {
-					_pwts_assigned_post_types: [],
-					_pwts_default_post_types: [],
-				},
+		const pageOnlyTemplate = await createTemplate( requestUtils, {
+			title: 'E2E Page Only Template',
+			content:
+				'<!-- wp:paragraph --><p>Page only: %title%</p><!-- /wp:paragraph -->',
+			meta: {
+				_pwts_assigned_post_types: [ 'page' ],
+				_pwts_default_post_types: [],
+				_pwts_whole_clickable: false,
 			},
 		} );
 
 		await admin.createNewPost( {
 			postType: 'page',
-			title: 'E2E Teaser Status Messages Page',
+			title: 'E2E Status Warnings Page',
 			showWelcomeGuide: false,
 			fullscreenMode: false,
 		} );
 
+		const blocks = editor.canvas.locator( '[data-type="pwts/teaser"]' );
+
+		// 1. No template assigned to 'post': status bar visible, no rendered teaser preview.
 		await editor.insertBlock( {
 			name: 'pwts/teaser',
-			attributes: { postId: postWithoutTemplate.id, templateId: 0 },
+			attributes: { postId: publishedPost.id, templateId: 0 },
 		} );
 		await expect(
-			editor.canvas.getByText( 'No teaser template is assigned to this post type.' )
-		).toBeVisible();
+			blocks.nth( 0 ).locator( '.pwts-editor-statusbar__value' )
+		).not.toBeEmpty();
+		await expect(
+			blocks.nth( 0 ).locator( '[data-pwts-teaser]' )
+		).toHaveCount( 0 );
 
 		await requestUtils.rest( {
 			method: 'POST',
@@ -433,87 +349,33 @@ test.describe( 'PressWOW Teaser System editor workflows', () => {
 			},
 		} );
 
+		// 2. Unpublished draft target: status warning shown alongside authenticated editor preview.
 		await editor.insertBlock( {
 			name: 'pwts/teaser',
 			attributes: { postId: draftPost.id, templateId: 0 },
 		} );
 		await expect(
-			editor.canvas.getByText( 'Target post is unpublished or private.' )
-		).toBeVisible();
+			blocks.nth( 1 ).locator( '.pwts-editor-statusbar__value' )
+		).not.toBeEmpty();
+		await expect(
+			blocks.nth( 1 ).locator( '[data-pwts-teaser]' )
+		).toContainText( 'Available: E2E Draft Status Target' );
 
+		// 3. Explicit template assigned only to 'page': status warning shown.
 		await editor.insertBlock( {
 			name: 'pwts/teaser',
 			attributes: {
-				postId: postWithoutTemplate.id,
+				postId: publishedPost.id,
 				templateId: pageOnlyTemplate.id,
 			},
 		} );
 		await expect(
-			editor.canvas.getByText(
-				'Selected teaser template is not available for this post type.'
-			)
-		).toBeVisible();
-	} );
+			blocks.nth( 2 ).locator( '.pwts-editor-statusbar__value' )
+		).not.toBeEmpty();
 
-	test( 'publishes an inserted teaser block and renders it on the frontend', async ( {
-		admin,
-		editor,
-		page,
-		requestUtils,
-	} ) => {
-		const selectedPost = await requestUtils.createPost( {
-			status: 'publish',
-			title: 'E2E Editor Block Target',
-			excerpt: 'Rendered through an inserted editor block.',
-		} );
-		const template = await createAssignedTemplate(
-			requestUtils,
-			'E2E Editor Block Template'
-		);
-
-		await admin.createNewPost( {
-			postType: 'page',
-			title: 'E2E Teaser Editor Page',
-			showWelcomeGuide: false,
-			fullscreenMode: false,
-		} );
-
-		await editor.insertBlock( {
-			name: 'pwts/teaser',
-			attributes: {
-				postId: selectedPost.id,
-				templateId: template.id,
-			},
-		} );
-
-		const pageId = await editor.publishPost();
-
-		expect( pageId ).toBeTruthy();
-
-		const landingPage = await requestUtils.rest( {
-			path: `/wp/v2/pages/${ pageId }`,
-			params: { context: 'edit' },
-		} );
-
-		await page.goto( landingPage.link );
-
-		const teaser = page.locator( '[data-pwts-teaser]' );
-		await expect( teaser ).toBeVisible();
-		await expect( teaser ).toHaveAttribute(
-			'data-pwts-post-id',
-			String( selectedPost.id )
-		);
-		await expect( teaser ).toHaveAttribute(
-			'data-pwts-template-id',
-			String( template.id )
-		);
-		await expect( teaser.getByRole( 'link' ) ).toHaveAttribute(
-			'href',
-			selectedPost.link
-		);
-		await expect( teaser ).toContainText( 'Editor block: E2E Editor Block Target' );
-		await expect( teaser ).toContainText(
-			'Rendered through an inserted editor block.'
-		);
+		const messages = await editor.canvas
+			.locator( '.pwts-editor-statusbar__value' )
+			.allTextContents();
+		expect( new Set( messages ).size ).toBe( 3 );
 	} );
 } );

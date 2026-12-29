@@ -5,7 +5,6 @@
 	"title": "Teaser",
 	"description": "Render a selected post through an assigned teaser template.",
 	"category": "pwts",
-	"icon": "welcome-widgets-menus",
 	"keywords": [ "teaser", "post", "template" ],
 	"textdomain": "presswow-teasersystem",
 	"editorScript": "file:./index.js",
@@ -24,6 +23,13 @@
 		"anchor": true,
 		"align": true,
 		"html": false
+	},
+	"example": {
+		"viewportWidth": 360,
+		"attributes": {
+			"postId": 0,
+			"templateId": 0
+		}
 	},
 	"style": "file:./teaser.css"
 }

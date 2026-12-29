@@ -21,6 +21,12 @@ final class Plugin_Kernel {
 	private const MINIMUM_PHP = '8.5';
 	private const MINIMUM_WP  = '7.2';
 
+	/** Bind the default boot and updater once from the plugin entry file. */
+	public static function register_hooks(): void {
+		add_action( 'plugins_loaded', array( self::class, 'boot' ), 10, 0 );
+		add_action( 'init', array( self::class, 'init_update_checker' ), 10, 0 );
+	}
+
 	/**
 	 * Check shared runtime requirements and an optional product requirement.
 	 *
@@ -56,7 +62,7 @@ final class Plugin_Kernel {
 					}
 
 					foreach ( $failures as $failure ) {
-						printf( '<div class="notice notice-error"><p>%s</p></div>', esc_html( $failure ) );
+						wp_admin_notice( esc_html( $failure ), array( 'type' => 'error' ) );
 					}
 				}
 			);
@@ -80,7 +86,7 @@ final class Plugin_Kernel {
 	}
 
 	/**
-	 * Start the plugin after its compatibility wrappers have run.
+	 * Start the plugin after checking requirements.
 	 *
 	 * @param callable|null $start       Product-specific startup callback.
 	 * @param callable|null $extra_check Product requirements callback.
@@ -150,26 +156,30 @@ final class Plugin_Kernel {
 		bool $activation_requires_autoloader = false,
 		bool $deactivation_requires_autoloader = false,
 	): void {
-		register_activation_hook(
-			PWTS_FILE,
-			static function ( mixed $network_wide = false ) use ( $activation_callback, $activation_accepts_network, $activation_requires_autoloader ): void {
-				self::lifecycle(
-					$activation_callback,
-					$activation_accepts_network ? array( (bool) $network_wide ) : array(),
-					$activation_requires_autoloader
-				);
-			}
-		);
-		register_deactivation_hook(
-			PWTS_FILE,
-			static function ( mixed $network_wide = false ) use ( $deactivation_callback, $deactivation_accepts_network, $deactivation_requires_autoloader ): void {
-				self::lifecycle(
-					$deactivation_callback,
-					$deactivation_accepts_network ? array( (bool) $network_wide ) : array(),
-					$deactivation_requires_autoloader
-				);
-			}
-		);
+		if ( null !== $activation_callback ) {
+			register_activation_hook(
+				PWTS_FILE,
+				static function ( mixed $network_wide = false ) use ( $activation_callback, $activation_accepts_network, $activation_requires_autoloader ): void {
+					self::lifecycle(
+						$activation_callback,
+						$activation_accepts_network ? array( (bool) $network_wide ) : array(),
+						$activation_requires_autoloader
+					);
+				}
+			);
+		}
+		if ( null !== $deactivation_callback ) {
+			register_deactivation_hook(
+				PWTS_FILE,
+				static function ( mixed $network_wide = false ) use ( $deactivation_callback, $deactivation_accepts_network, $deactivation_requires_autoloader ): void {
+					self::lifecycle(
+						$deactivation_callback,
+						$deactivation_accepts_network ? array( (bool) $network_wide ) : array(),
+						$deactivation_requires_autoloader
+					);
+				}
+			);
+		}
 	}
 
 	/**
@@ -218,10 +228,7 @@ final class Plugin_Kernel {
 		add_action(
 			'admin_notices',
 			static function (): void {
-				printf(
-					'<div class="notice notice-error"><p>%s</p></div>',
-					esc_html__( 'PressWOW Teaser System: Please run "composer install" in the plugin directory.', 'presswow-teasersystem' )
-				);
+				wp_admin_notice( esc_html__( 'PressWOW Teaser System: Please run "composer install" in the plugin directory.', 'presswow-teasersystem' ), array( 'type' => 'error' ) );
 			}
 		);
 	}

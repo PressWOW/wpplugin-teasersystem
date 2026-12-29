@@ -8,7 +8,7 @@
 
 ## Post Type and Metadata
 
-- Custom post type: `pwts_template` (`show_in_rest => true`, `rest_base => 'pwts_template'`).
+- Custom post type: `pwts_template` (`show_in_rest => true`, `rest_base => 'pwts_template'`, `rewrite => false`).
 - Template meta on `pwts_template` (REST-exposed, `edit_post` auth):
   - `_pwts_assigned_post_types` (`string[]`)
   - `_pwts_default_post_types` (`string[]`)
@@ -26,7 +26,8 @@
   - `postId` (`integer`, default `0`)
   - `templateId` (`integer`, default `0`)
 - Supports: `anchor`, `align`, `html: false`
-- Styles and scripts: editor style handle `pwts-teaser-editor-style` (`blocks/teaser/editor.css`), block style `blocks/teaser/teaser.css`, editor bundle `pwts-editor` (`assets/js/editor.js`, receives `window.pwtsEditorConfig`).
+- Example preview: `viewportWidth: 360`, `attributes: { postId: 0, templateId: 0 }`
+- Styles and scripts: editor style handle `pwts-teaser-editor-style` (`blocks/teaser/editor.css`, includes `.pwts-teaser-notice*`), frontend block style `blocks/teaser/teaser.css` (zero-specificity `:where(.pwts-teaser)` / `:where(.pwts-teaser__link)` defaults with `--pwts-focus-color`, `--pwts-focus-width`, `--pwts-focus-offset`, `--pwts-focus-radius` tokens), editor bundle `pwts-editor` (`assets/js/editor.js`, receives `window.pwtsEditorConfig`).
 - Supported template placeholders: `%title%`, `%excerpt%`, `%link%`.
 - Dynamic rendering boundary: `pwts/teaser` `render_callback` always renders in non-preview mode (`$is_preview = false`), returning `''` for missing, unreadable, or unassigned targets even on JSON or core REST requests (`GET /wp/v2/posts/{id}` or `GET /wp/v2/pages/{id}`). Authenticated editor previews with status notices are served only through `POST /pwts/v1/preview`.
 
@@ -43,8 +44,8 @@ Namespace `pwts/v1` (permission check `edit_posts`):
 
 Category `presswow-teasersystem` (`edit_posts` capability, `public: true`, `show_in_rest: true`):
 
-- `presswow-teasersystem/list-templates`
-- `presswow-teasersystem/resolve-template` (enforces `read_post` on `context_post_id` and `post_id`)
+- `presswow-teasersystem/list-templates` (enforces `read_post` on `context_post_id` when provided)
+- `presswow-teasersystem/resolve-template` (enforces `read_post` on `post_id`)
 
 ## PHP Filters
 
@@ -56,4 +57,4 @@ Category `presswow-teasersystem` (`edit_posts` capability, `public: true`, `show
 ## Sibling Plugin Integrations
 
 - PressWOW Bulk Edit: when `PWBULK_VERSION` is defined, hooks `pwbulk_register_fields` to register hidden-by-default `_pwts_title_override` (`text`) and `_pwts_excerpt_override` (`textarea`) fields on eligible public post types.
-- PressWOW Multi-Language and Polylang: registers `pwts_assigned_post_types` and `pwts_default_post_types` on `pwmlang_post_fields` (`copy`/`link`), uses `pwmlang_get_post_translations` and `pwmlang_with_all_languages()` when active, and falls back to Polylang hooks (`pll_get_post_translations`, `pll_get_post_types`, `wp_after_insert_post`) otherwise.
+- PressWOW Multi-Language: registers `pwts_assigned_post_types` and `pwts_default_post_types` on `pwmlang_post_fields` (`copy`/`link`), and uses `pwmlang_get_post_translations`, `pwmlang_get_post_translation`, `pwmlang_get_post_language`, `pwmlang_get_current_language`, `pwmlang_get_post_type_mode`, and `pwmlang_with_all_languages()` when active.

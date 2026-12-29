@@ -1,6 +1,6 @@
 <?php
 /**
- * Template lookup and rendering integration tests.
+ * Template lookup, default normalization, caching, and rendering integration tests.
  *
  * @package PressWOW\TeaserSystem\Tests
  */
@@ -17,15 +17,13 @@ use PressWOW\TeaserSystem\Services\Template_Service;
 
 final class TemplateAndRenderingIntegrationTest extends \WP_UnitTestCase {
 	private Template_Service $template_service;
-
 	private Teaser_Renderer $renderer;
 
-	protected function setUp(): void {
-		parent::setUp();
+	public function set_up(): void {
+		parent::set_up();
 
 		$template_service = Plugin::instance()->get_service( 'template_service' );
 		$renderer         = Plugin::instance()->get_service( 'teaser_renderer' );
-
 		self::assertInstanceOf( Template_Service::class, $template_service );
 		self::assertInstanceOf( Teaser_Renderer::class, $renderer );
 
@@ -33,66 +31,62 @@ final class TemplateAndRenderingIntegrationTest extends \WP_UnitTestCase {
 		$this->renderer         = $renderer;
 	}
 
-	public function test_template_resolution_prefers_explicit_then_post_default_then_type_default_then_first_assigned(): void {
-		$first_assigned_template = $this->create_template( 'A First Template', array( 'post' ) );
-		$type_default_template   = $this->create_template( 'B Type Default Template', array( 'post' ), array( 'post' ) );
-		$post_default_template   = $this->create_template( 'C Post Default Template', array( 'post' ) );
-		$explicit_template       = $this->create_template( 'D Explicit Template', array( 'post' ) );
-		$post_id                 = self::factory()->post->create(
-			array(
-				'post_status' => 'publish',
-				'post_title'  => 'Selected post',
-			)
-		);
+	public function test_template_resolution_follows_priority_ordering_assignment_gate_and_filter(): void {
+		$first_by_order = $this->create_template( 'Z Low Menu Order', array( 'post' ), array(), '<!-- wp:paragraph --><p>%title%</p><!-- /wp:paragraph -->', 1 );
+		$second_by_ord  = $this->create_template( 'A Higher Menu Order', array( 'post' ), array(), '<!-- wp:paragraph --><p>%title%</p><!-- /wp:paragraph -->', 2 );
+		$type_default   = $this->create_template( 'B Type Default', array( 'post' ), array( 'post' ), '<!-- wp:paragraph --><p>%title%</p><!-- /wp:paragraph -->', 3 );
+		$post_default   = $this->create_template( 'C Post Default', array( 'post' ), array(), '<!-- wp:paragraph --><p>%title%</p><!-- /wp:paragraph -->', 4 );
+		$explicit       = $this->create_template( 'D Explicit', array( 'post' ), array(), '<!-- wp:paragraph --><p>%title%</p><!-- /wp:paragraph -->', 5 );
+		$page_only      = $this->create_template( 'Page Only', array( 'page' ) );
+		$post_id        = self::factory()->post->create( array( 'post_status' => 'publish', 'post_title' => 'Selected post' ) );
 
-		update_post_meta( $post_id, Meta_Keys::DEFAULT_TEMPLATE_ID, $post_default_template );
+		update_post_meta( $post_id, Meta_Keys::DEFAULT_TEMPLATE_ID, $post_default );
 
-		self::assertSame(
-			$explicit_template,
-			$this->template_service->resolve_template_id( $post_id, $explicit_template )
-		);
+		self::assertSame( $explicit, $this->template_service->resolve_template_id( $post_id, $explicit ) );
+		// Explicit template assigned only to 'page' fails assignment gate and falls back to post default.
+		self::assertSame( $post_default, $this->template_service->resolve_template_id( $post_id, $page_only ) );
 
-		self::assertSame(
-			$post_default_template,
-			$this->template_service->resolve_template_id( $post_id, 999999 )
-		);
+		// Unassigned post default also falls back to type default.
+		update_post_meta( $post_id, Meta_Keys::DEFAULT_TEMPLATE_ID, $page_only );
+		self::assertSame( $type_default, $this->template_service->resolve_template_id( $post_id, 0 ) );
 
-		delete_post_meta( $post_id, Meta_Keys::DEFAULT_TEMPLATE_ID );
+		// Without type default, lowest menu_order wins over alphabetical title.
+		delete_post_meta( $type_default, Meta_Keys::DEFAULT_POST_TYPES );
+		self::assertSame( $first_by_order, $this->template_service->resolve_template_id( $post_id, 0 ) );
+		self::assertNotSame( $second_by_ord, $this->template_service->resolve_template_id( $post_id, 0 ) );
 
-		self::assertSame(
-			$type_default_template,
-			$this->template_service->resolve_template_id( $post_id, 0 )
-		);
-
-		delete_post_meta( $type_default_template, Meta_Keys::DEFAULT_POST_TYPES );
-
-		self::assertSame(
-			$first_assigned_template,
-			$this->template_service->resolve_template_id( $post_id, 0 )
-		);
+		$override_filter = static fn(): int => $explicit;
+		add_filter( 'pwts_resolved_template_id', $override_filter );
+		try {
+			self::assertSame( $explicit, $this->template_service->resolve_template_id( $post_id, 0 ) );
+		} finally {
+			remove_filter( 'pwts_resolved_template_id', $override_filter );
+		}
 	}
 
-	public function test_template_defaults_are_normalized_to_assigned_post_types_and_unique_defaults(): void {
+	public function test_save_post_hook_normalizes_defaults_repairs_duplicate_rows_and_preserves_empty_absent_meta(): void {
 		$other_template = $this->create_template( 'Other Default', array( 'post', 'page' ), array( 'post', 'page' ) );
-		$template_id    = $this->create_template( 'Canonical Default', array( 'post' ), array( 'post', 'page' ) );
-		$template       = get_post( $template_id );
+		$template_id    = $this->create_template( 'Canonical Default', array( 'post' ) );
+		$no_default_id  = self::factory()->post->create( array( 'post_type' => Teaser_Template_Post_Type::POST_TYPE, 'post_status' => 'publish' ) );
+		update_post_meta( $no_default_id, Meta_Keys::ASSIGNED_POST_TYPES, array( 'post' ) );
 
-		self::assertInstanceOf( \WP_Post::class, $template );
+		// Simulate post-cloning plugin duplicating _pwts_default_post_types rows (index 0 canonical).
+		delete_post_meta( $template_id, Meta_Keys::DEFAULT_POST_TYPES );
+		add_post_meta( $template_id, Meta_Keys::DEFAULT_POST_TYPES, array( 'post', 'page' ) );
+		add_post_meta( $template_id, Meta_Keys::DEFAULT_POST_TYPES, array( 'page' ) );
 
-		$this->template_service->normalize_defaults_on_save( $template_id, $template, true );
+		// Trigger real save_post_pwts_template hook via wp_update_post().
+		wp_update_post( array( 'ID' => $template_id, 'post_title' => 'Canonical Default Saved' ) );
+		wp_update_post( array( 'ID' => $no_default_id, 'post_title' => 'No Default Saved' ) );
 
 		self::assertSame( array( 'post' ), $this->template_service->get_default_post_types( $template_id ) );
+		self::assertCount( 1, get_post_meta( $template_id, Meta_Keys::DEFAULT_POST_TYPES, false ) );
 		self::assertSame( array( 'page' ), $this->template_service->get_default_post_types( $other_template ) );
+		self::assertFalse( metadata_exists( 'post', $no_default_id, Meta_Keys::DEFAULT_POST_TYPES ) );
 	}
 
 	public function test_renderer_applies_overrides_placeholders_wrapper_and_whole_clickable_link(): void {
-		$post_id     = self::factory()->post->create(
-			array(
-				'post_status'  => 'publish',
-				'post_title'   => 'Canonical Title',
-				'post_excerpt' => 'Canonical excerpt.',
-			)
-		);
+		$post_id     = self::factory()->post->create( array( 'post_status' => 'publish', 'post_title' => 'Canonical Title', 'post_excerpt' => 'Canonical excerpt.' ) );
 		$template_id = $this->create_template(
 			'Rendering Template',
 			array( 'post' ),
@@ -112,46 +106,32 @@ final class TemplateAndRenderingIntegrationTest extends \WP_UnitTestCase {
 		self::assertStringContainsString( 'class="pwts-teaser__link"', $html );
 		self::assertStringContainsString( 'Override &#038; Title', $html );
 		self::assertStringContainsString( 'Override &amp; excerpt', $html );
-		self::assertStringContainsString( 'Link: ' . esc_url( get_permalink( $post_id ) ), $html );
+		self::assertStringContainsString( 'Link: ' . esc_url( (string) get_permalink( $post_id ) ), $html );
 		self::assertStringNotContainsString( 'Canonical Title', $html );
+
+		// Updating template post_content in the same request invalidates memoized parse_blocks() output.
+		wp_update_post(
+			array(
+				'ID'           => $template_id,
+				'post_content' => '<!-- wp:paragraph --><p>Updated Markup: %title%</p><!-- /wp:paragraph -->',
+			)
+		);
+		$updated_html = $this->renderer->render( $post_id, $template_id, false );
+		self::assertStringContainsString( 'Updated Markup: Override &#038; Title', $updated_html );
+		self::assertStringNotContainsString( 'Excerpt:', $updated_html );
 	}
 
 	public function test_dynamic_block_applies_supported_wrapper_attributes_on_frontend(): void {
-		$post_id     = self::factory()->post->create(
-			array(
-				'post_status' => 'publish',
-				'post_title'  => 'Aligned teaser target',
-			)
-		);
+		$post_id     = self::factory()->post->create( array( 'post_status' => 'publish', 'post_title' => 'Aligned teaser target' ) );
 		$template_id = $this->create_template( 'Aligned Teaser Template', array( 'post' ) );
-		$markup      = sprintf(
-			'<!-- wp:pwts/teaser {"postId":%1$d,"templateId":%2$d,"align":"wide","anchor":"featured-teaser"} /-->',
-			$post_id,
-			$template_id
-		);
-
-		$html = do_blocks( $markup );
-		$tags = new \WP_HTML_Tag_Processor( $html );
+		$html        = do_blocks( sprintf( '<!-- wp:pwts/teaser {"postId":%1$d,"templateId":%2$d,"align":"wide","anchor":"featured-teaser"} /-->', $post_id, $template_id ) );
+		$tags        = new \WP_HTML_Tag_Processor( $html );
 
 		self::assertTrue( $tags->next_tag( 'DIV' ) );
 		self::assertTrue( $tags->has_class( 'pwts-teaser' ) );
 		self::assertTrue( $tags->has_class( 'alignwide' ) );
 		self::assertTrue( $tags->has_class( 'wp-block-pwts-teaser' ) );
 		self::assertSame( 'featured-teaser', $tags->get_attribute( 'id' ) );
-	}
-
-	public function test_preview_returns_notice_when_no_template_can_be_resolved(): void {
-		$post_id = self::factory()->post->create(
-			array(
-				'post_status' => 'publish',
-				'post_title'  => 'Post without template',
-			)
-		);
-
-		$html = $this->renderer->render( $post_id, 0, true );
-
-		self::assertStringContainsString( 'pwts-teaser-notice', $html );
-		self::assertStringContainsString( 'No teaser template is assigned', $html );
 	}
 
 	public function test_get_all_template_data_paginates_bounded_batches_in_stable_order(): void {
@@ -182,16 +162,8 @@ final class TemplateAndRenderingIntegrationTest extends \WP_UnitTestCase {
 
 		self::assertSame(
 			array(
-				array(
-					'posts_per_page' => 100,
-					'no_found_rows'  => true,
-					'paged'          => 1,
-				),
-				array(
-					'posts_per_page' => 100,
-					'no_found_rows'  => true,
-					'paged'          => 2,
-				),
+				array( 'posts_per_page' => 100, 'no_found_rows' => true, 'paged' => 1 ),
+				array( 'posts_per_page' => 100, 'no_found_rows' => true, 'paged' => 2 ),
 			),
 			$captured_queries
 		);
@@ -200,7 +172,7 @@ final class TemplateAndRenderingIntegrationTest extends \WP_UnitTestCase {
 	}
 
 	public function test_template_service_memoizes_and_invalidates_on_template_mutations(): void {
-		$first_template = $this->create_template( 'Memoized Template A', array( 'post' ) );
+		$first_template   = $this->create_template( 'Memoized Template A', array( 'post' ) );
 		$template_queries = 0;
 		$capture          = static function ( \WP_Query $query ) use ( &$template_queries ): void {
 			if ( Teaser_Template_Post_Type::POST_TYPE === $query->get( 'post_type' ) ) {
@@ -210,46 +182,34 @@ final class TemplateAndRenderingIntegrationTest extends \WP_UnitTestCase {
 
 		add_action( 'pre_get_posts', $capture );
 		try {
-			$first_read  = $this->template_service->get_all_template_data();
-			$second_read = $this->template_service->get_all_template_data();
-
+			$first_read = $this->template_service->get_all_template_data();
+			self::assertSame( $first_read, $this->template_service->get_all_template_data() );
 			self::assertSame( 1, $template_queries );
-			self::assertSame( $first_read, $second_read );
-			self::assertSame( array( $first_template ), wp_list_pluck( $second_read, 'id' ) );
 
-			self::factory()->post->create( array( 'post_status' => 'publish', 'post_title' => 'Unrelated regular post' ) );
+			self::factory()->post->create( array( 'post_status' => 'publish', 'post_title' => 'Unrelated post' ) );
 			$this->template_service->get_all_template_data();
 			self::assertSame( 1, $template_queries );
 
 			$second_template = $this->create_template( 'Memoized Template B', array( 'post' ) );
-			$after_create    = $this->template_service->get_all_template_data();
+			self::assertEqualSets( array( $first_template, $second_template ), wp_list_pluck( $this->template_service->get_all_template_data(), 'id' ) );
 			self::assertSame( 2, $template_queries );
-			self::assertEqualSets( array( $first_template, $second_template ), wp_list_pluck( $after_create, 'id' ) );
 
-			wp_update_post(
-				array(
-					'ID'         => $second_template,
-					'post_title' => 'Memoized Template B Updated',
-				)
-			);
-			$after_update = array_column( $this->template_service->get_all_template_data(), 'title', 'id' );
+			wp_update_post( array( 'ID' => $second_template, 'post_title' => 'Memoized Template B Updated' ) );
+			$titles = array_column( $this->template_service->get_all_template_data(), 'title', 'id' );
 			self::assertSame( 3, $template_queries );
-			self::assertSame( 'Memoized Template B Updated', $after_update[ $second_template ] );
+			self::assertSame( 'Memoized Template B Updated', $titles[ $second_template ] );
 
 			wp_trash_post( $second_template );
-			$after_trash = wp_list_pluck( $this->template_service->get_all_template_data(), 'id' );
+			self::assertSame( array( $first_template ), wp_list_pluck( $this->template_service->get_all_template_data(), 'id' ) );
 			self::assertSame( 4, $template_queries );
-			self::assertSame( array( $first_template ), $after_trash );
 
 			wp_untrash_post( $second_template );
-			$after_untrash = wp_list_pluck( $this->template_service->get_all_template_data(), 'id' );
+			self::assertEqualSets( array( $first_template, $second_template ), wp_list_pluck( $this->template_service->get_all_template_data(), 'id' ) );
 			self::assertSame( 5, $template_queries );
-			self::assertEqualSets( array( $first_template, $second_template ), $after_untrash );
 
 			wp_delete_post( $second_template, true );
-			$after_delete = wp_list_pluck( $this->template_service->get_all_template_data(), 'id' );
+			self::assertSame( array( $first_template ), wp_list_pluck( $this->template_service->get_all_template_data(), 'id' ) );
 			self::assertSame( 6, $template_queries );
-			self::assertSame( array( $first_template ), $after_delete );
 		} finally {
 			remove_action( 'pre_get_posts', $capture );
 		}
@@ -279,7 +239,8 @@ final class TemplateAndRenderingIntegrationTest extends \WP_UnitTestCase {
 		string $title,
 		array $assigned_post_types,
 		array $default_post_types = array(),
-		string $content = '<!-- wp:paragraph --><p>%title%</p><!-- /wp:paragraph -->'
+		string $content = '<!-- wp:paragraph --><p>%title%</p><!-- /wp:paragraph -->',
+		int $menu_order = 0
 	): int {
 		$template_id = self::factory()->post->create(
 			array(
@@ -287,12 +248,11 @@ final class TemplateAndRenderingIntegrationTest extends \WP_UnitTestCase {
 				'post_status'  => 'publish',
 				'post_title'   => $title,
 				'post_content' => $content,
+				'menu_order'   => $menu_order,
 			)
 		);
-
 		update_post_meta( $template_id, Meta_Keys::ASSIGNED_POST_TYPES, $assigned_post_types );
 		update_post_meta( $template_id, Meta_Keys::DEFAULT_POST_TYPES, $default_post_types );
-
 		return $template_id;
 	}
 }

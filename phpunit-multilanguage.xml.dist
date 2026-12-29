@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<phpunit bootstrap="tests/bootstrap-multilingual.php" colors="true">
+	<testsuites>
+		<testsuite name="PressWOW Teaser System Multilingual">
+			<directory suffix="Test.php">tests/multilingual</directory>
+		</testsuite>
+	</testsuites>
+	<php>
+		<env name="WP_PHPUNIT__TABLE_PREFIX" value="wptests_"/>
+	</php>
+</phpunit>

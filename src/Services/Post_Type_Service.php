@@ -9,119 +9,80 @@ declare( strict_types=1 );
 
 namespace PressWOW\TeaserSystem\Services;
 
-/**
- * Provides eligible public post types.
- */
 class Post_Type_Service {
 
-	/**
-	 * Get eligible public post types.
-	 *
-	 * @return array<string, \WP_Post_Type>
-	 */
+	/** @return array<string, \WP_Post_Type> */
 	public function get_public_post_types(): array {
-		$raw_post_types = get_post_types(
-			array(
-				'public' => true,
-			),
-			'objects'
-		);
-
-		$post_types = array();
-		if ( is_array( $raw_post_types ) ) {
-			foreach ( $raw_post_types as $name => $post_type ) {
-				if ( is_string( $name ) && $post_type instanceof \WP_Post_Type ) {
-					$post_types[ $name ] = $post_type;
-				}
-			}
-		}
-
+		$post_types = self::filter_objects( get_post_types( array( 'public' => true ), 'objects' ) );
 		unset( $post_types['attachment'], $post_types['pwts_template'] );
 
 		/**
-		 * Filter public post types eligible for teaser templates.
+		 * Filters public post types eligible for teaser templates.
 		 *
-		 * @param array<string, \WP_Post_Type> $post_types Eligible post types.
+		 * @param array<string, \WP_Post_Type> $post_types Eligible public post types keyed by slug.
 		 */
 		$filtered = apply_filters( 'pwts_public_post_types', $post_types );
-		if ( ! is_array( $filtered ) ) {
-			return $post_types;
-		}
-
-		$validated = array();
-		foreach ( $filtered as $name => $post_type ) {
-			if ( is_string( $name ) && $post_type instanceof \WP_Post_Type ) {
-				$validated[ $name ] = $post_type;
-			}
-		}
-
-		return $validated;
+		return is_array( $filtered ) ? self::filter_objects( $filtered ) : $post_types;
 	}
 
-	/**
-	 * Get eligible public post type names.
-	 *
-	 * @return array<int, string>
-	 */
+	/** @return array<int, string> */
 	public function get_public_post_type_names(): array {
 		return array_keys( $this->get_public_post_types() );
 	}
 
-	/**
-	 * Check whether a post type is eligible.
-	 *
-	 * @param string $post_type Post type key.
-	 * @return bool
-	 */
 	public function is_public_post_type( string $post_type ): bool {
 		return array_key_exists( $post_type, $this->get_public_post_types() );
 	}
 
-	/**
-	 * Get post type options for REST/editor UI.
-	 *
-	 * @return array<int, array{name: string, label: string}>
-	 */
+	/** @return array<int, array{name: string, label: string}> */
 	public function get_public_post_type_options(): array {
 		$options = array();
-
-		foreach ( $this->get_public_post_types() as $name => $post_type ) {
-			$singular_name = '';
-			if ( is_object( $post_type->labels ) && is_string( $post_type->labels->singular_name ?? null ) ) {
-				$singular_name = $post_type->labels->singular_name;
-			}
-
+		foreach ( $this->get_public_post_types() as $name => $pt ) {
+			$singular  = is_object( $pt->labels ) && is_string( $pt->labels->singular_name ?? null ) ? $pt->labels->singular_name : '';
 			$options[] = array(
 				'name'  => $name,
-				'label' => '' !== $singular_name ? $singular_name : (string) $post_type->label,
+				'label' => '' !== $singular ? $singular : (string) $pt->label,
 			);
 		}
-
 		return $options;
 	}
 
+	/** @return array<int, string> */
+	public function sanitize_post_type_names( mixed $value ): array {
+		return $this->filter_post_type_names( $value, $this->get_public_post_type_names() );
+	}
+
 	/**
-	 * Sanitize an array of post type slugs against eligible public post types.
-	 *
-	 * @param mixed $value Raw value.
+	 * @param array<int, string> $allowed Allowed post type slugs.
 	 * @return array<int, string>
 	 */
-	public function sanitize_post_type_names( mixed $value ): array {
-		$value   = is_array( $value ) ? $value : array();
-		$allowed = $this->get_public_post_type_names();
-		$clean   = array();
+	public function filter_post_type_names( mixed $value, array $allowed ): array {
+		if ( ! is_array( $value ) || array() === $allowed ) {
+			return array();
+		}
 
-		foreach ( $value as $post_type ) {
-			if ( ! is_scalar( $post_type ) ) {
-				continue;
-			}
-
-			$post_type = sanitize_key( (string) $post_type );
-			if ( in_array( $post_type, $allowed, true ) ) {
-				$clean[] = $post_type;
+		$allowed_map = array_flip( $allowed );
+		$clean       = array();
+		foreach ( $value as $item ) {
+			if ( is_scalar( $item ) ) {
+				$slug = sanitize_key( (string) $item );
+				if ( isset( $allowed_map[ $slug ] ) ) {
+					$clean[ $slug ] = $slug;
+				}
 			}
 		}
 
-		return array_values( array_unique( $clean ) );
+		return array_values( $clean );
+	}
+
+	/** @return array<string, \WP_Post_Type> */
+	private static function filter_objects( mixed $raw ): array {
+		$validated = array();
+		foreach ( is_array( $raw ) ? $raw : array() as $name => $post_type ) {
+			if ( is_string( $name ) && $post_type instanceof \WP_Post_Type ) {
+				$validated[ $name ] = $post_type;
+			}
+		}
+		return $validated;
 	}
 }

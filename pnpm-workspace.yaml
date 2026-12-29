@@ -1,0 +1,22 @@
+nodeLinker: hoisted
+allowBuilds:
+  "@parcel/watcher": true
+  fs-ext-extra-prebuilt: true
+  core-js: false
+  core-js-pure: false
+overrides:
+  glob: "15.0.0"
+  isomorphic-git: "1.45.1"
+  js-yaml: "5.5.0"
+  katex: "0.19.1"
+  markdownlint-cli: "0.50.1"
+  minimatch: "11.0.10"
+  qs: "6.17.1"
+  serialize-javascript: "7.1.5"
+  smol-toml: "1.9.1"
+  uuid: "11.1.1"
+  websocket-driver: "0.8.3"
+  ws: "8.23.1"
+  css-what: "8.1.0"
+  domutils: "4.1.0"
+  parse5: "8.1.1"

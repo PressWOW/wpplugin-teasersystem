@@ -15,7 +15,6 @@ return array(
 		'title'        => 'Teaser',
 		'description'  => 'Render a selected post through an assigned teaser template.',
 		'category'     => 'pwts',
-		'icon'         => 'welcome-widgets-menus',
 		'keywords'     => array(
 			'teaser',
 			'post',
@@ -38,6 +37,13 @@ return array(
 			'anchor' => true,
 			'align'  => true,
 			'html'   => false,
+		),
+		'example'      => array(
+			'viewportWidth' => 360,
+			'attributes'    => array(
+				'postId'     => 0,
+				'templateId' => 0,
+			),
 		),
 		'style'        => 'file:./teaser.css',
 	),

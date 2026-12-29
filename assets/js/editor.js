@@ -1,536 +1,344 @@
-( function ( wp, config ) {
+( ( wp, config ) => {
 	'use strict';
 
 	if ( ! wp || ! config ) {
 		return;
 	}
 
-	const el = wp.element.createElement;
-	const __ = wp.i18n.__;
-	const apiFetch = wp.apiFetch;
-	const registerPlugin = wp.plugins.registerPlugin;
-	const useCallback = wp.element.useCallback;
-	const useEffect = wp.element.useEffect;
-	const useMemo = wp.element.useMemo;
-	const useState = wp.element.useState;
-	const useSelect = wp.data.useSelect;
-	const useEntityProp =
-		wp.coreData && wp.coreData.useEntityProp
-			? wp.coreData.useEntityProp
-			: wp.data.useEntityProp;
-	const components = wp.components;
-	const blockEditor = wp.blockEditor;
-	const DocumentSettingPanel =
-		wp.editor && wp.editor.PluginDocumentSettingPanel;
-	const metaKeys = config.metaKeys;
+	const { createElement: el, useCallback, useEffect, useState } = wp.element;
+	const { __ } = wp.i18n;
+	const { apiFetch, blockEditor } = wp;
+	const {
+		BaseControl,
+		Button,
+		CheckboxControl,
+		Flex,
+		SelectControl,
+		Spinner,
+		TextareaControl,
+		TextControl,
+		ToggleControl,
+	} = wp.components;
+	const { metaKeys: K } = config;
+	const postTypes = Array.isArray( config.postTypes ) ? config.postTypes : [];
 
-	function buildPath( route, params ) {
-		const query = Object.keys( params || {} )
-			.filter( function ( key ) {
-				return (
-					params[ key ] !== undefined &&
-					params[ key ] !== null &&
-					params[ key ] !== ''
-				);
-			} )
-			.map( function ( key ) {
-				return (
-					encodeURIComponent( key ) +
-					'=' +
-					encodeURIComponent( params[ key ] )
-				);
-			} )
-			.join( '&' );
+	const icon = el(
+		'svg',
+		{
+			viewBox: '0 0 24 24',
+			width: 24,
+			height: 24,
+			fill: 'none',
+			stroke: 'currentColor',
+			strokeWidth: 2,
+			strokeLinecap: 'round',
+			strokeLinejoin: 'round',
+			'aria-hidden': true,
+		},
+		el( 'path', {
+			d: 'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM3 11h18M7 15h10M7 18h6',
+		} )
+	);
 
-		return config.restNamespace + route + ( query ? '?' + query : '' );
-	}
+	const buildPath = ( route, params ) => {
+		const qs = new URLSearchParams(
+			Object.entries( params ).filter(
+				( [ , v ] ) => v !== undefined && v !== null && v !== ''
+			)
+		).toString();
+		return config.restNamespace + route + ( qs ? '?' + qs : '' );
+	};
 
-	function TemplateSelect( props ) {
-		return el( components.SelectControl, {
-			label: props.label || __( 'Template', 'presswow-teasersystem' ),
-			value: String( props.value || 0 ),
-			options: [
-				{ label: __( 'Default', 'presswow-teasersystem' ), value: '0' },
-			].concat(
-				( props.templates || [] ).map( function ( template ) {
-					return {
-						label: template.title,
-						value: String( template.id ),
-					};
+	const toggle = ( list, val, on ) =>
+		on
+			? [ ...new Set( [ ...list, val ] ) ]
+			: list.filter( ( item ) => item !== val );
+
+	const checkboxGroup = ( id, label, help, values, enabled, onToggle ) =>
+		el(
+			BaseControl,
+			{ key: id, id, label, help },
+			el(
+				'div',
+				{ id, className: 'pwts-editor-checkbox-list' },
+				postTypes.map( ( pt ) => {
+					const active = ! enabled || enabled.includes( pt.name );
+					return el( CheckboxControl, {
+						key: pt.name,
+						label: pt.label,
+						disabled: ! active,
+						checked: active && values.includes( pt.name ),
+						onChange: ( c ) => onToggle( pt.name, c ),
+					} );
 				} )
-			),
-			onChange( value ) {
-				props.onChange( parseInt( value, 10 ) || 0 );
+			)
+		);
+
+	function ImageOverrideField( { imageId, onChange } ) {
+		const image = wp.data.useSelect(
+			( s ) =>
+				imageId
+					? s( 'core' )?.getEntityRecord?.(
+							'postType',
+							'attachment',
+							imageId
+						)
+					: null,
+			[ imageId ]
+		);
+		const url =
+			image?.media_details?.sizes?.thumbnail?.source_url ||
+			image?.source_url ||
+			'';
+		let preview = imageId ? el( Spinner ) : null;
+		if ( imageId && url ) {
+			const alt =
+				image?.alt_text ||
+				__( 'Selected teaser image', 'presswow-teasersystem' );
+			preview = el(
+				'figure',
+				{ className: 'pwts-editor-image__preview' },
+				el( 'img', { src: url, alt } )
+			);
+		}
+
+		const renderUpload = ( { open } ) => {
+			const pickLabel = imageId
+				? __( 'Replace image', 'presswow-teasersystem' )
+				: __( 'Select image', 'presswow-teasersystem' );
+			return el(
+				'div',
+				{ className: 'pwts-editor-image' },
+				preview,
+				el(
+					'div',
+					{ className: 'pwts-editor-image__actions' },
+					el(
+						Button,
+						{ variant: 'secondary', onClick: open },
+						pickLabel
+					),
+					imageId &&
+						el(
+							Button,
+							{
+								isDestructive: true,
+								variant: 'link',
+								onClick: () => onChange( 0 ),
+							},
+							__( 'Remove', 'presswow-teasersystem' )
+						)
+				)
+			);
+		};
+
+		return el(
+			BaseControl,
+			{
+				id: 'pwts-teaser-image-override',
+				label: __( 'Teaser image override', 'presswow-teasersystem' ),
 			},
-		} );
-	}
-
-	function templateMatchesId( template, id ) {
-		const templateId = parseInt( id || 0, 10 );
-		const translationIds = Array.isArray( template.translationIds )
-			? template.translationIds
-			: [];
-
-		return (
-			template.id === templateId ||
-			translationIds.indexOf( templateId ) !== -1
+			el(
+				blockEditor.MediaUploadCheck,
+				null,
+				el( blockEditor.MediaUpload, {
+					onSelect: ( media ) => onChange( media?.id || 0 ),
+					allowedTypes: [ 'image' ],
+					value: imageId,
+					render: renderUpload,
+				} )
+			)
 		);
 	}
 
-	function findTemplateForId( templates, id ) {
-		return ( templates || [] ).find( function ( template ) {
-			return templateMatchesId( template, id );
-		} );
+	function templateControls( meta, patchMeta ) {
+		const assigned = Array.isArray( meta[ K.assignedPostTypes ] )
+			? meta[ K.assignedPostTypes ]
+			: [];
+		const defaults = Array.isArray( meta[ K.defaultPostTypes ] )
+			? meta[ K.defaultPostTypes ]
+			: [];
+		const onAssigned = ( name, on ) => {
+			const patch = {
+				[ K.assignedPostTypes ]: toggle( assigned, name, on ),
+			};
+			if ( ! on && defaults.includes( name ) ) {
+				patch[ K.defaultPostTypes ] = toggle( defaults, name, false );
+			}
+			patchMeta( patch );
+		};
+
+		return [
+			checkboxGroup(
+				'pwts-assigned-post-types',
+				__( 'Assigned post types', 'presswow-teasersystem' ),
+				__(
+					'Assign this template to public post types.',
+					'presswow-teasersystem'
+				),
+				assigned,
+				null,
+				onAssigned
+			),
+			checkboxGroup(
+				'pwts-default-post-types',
+				__( 'Default post types', 'presswow-teasersystem' ),
+				__(
+					'Mark this template as the default for assigned post types.',
+					'presswow-teasersystem'
+				),
+				defaults,
+				assigned,
+				( name, on ) =>
+					patchMeta( {
+						[ K.defaultPostTypes ]: toggle( defaults, name, on ),
+					} )
+			),
+			el( ToggleControl, {
+				key: 'clickable',
+				label: __( 'Whole teaser clickable', 'presswow-teasersystem' ),
+				checked: Boolean( meta[ K.wholeClickable ] ),
+				onChange: ( v ) =>
+					patchMeta( { [ K.wholeClickable ]: Boolean( v ) } ),
+			} ),
+		];
+	}
+
+	function postControls( meta, templates, patchMeta ) {
+		const bind =
+			( key, parse = ( v ) => v ) =>
+			( v ) =>
+				patchMeta( { [ key ]: parse( v ) } );
+		const options = [
+			{ label: __( 'Default', 'presswow-teasersystem' ), value: '0' },
+			...templates.map( ( t ) => ( {
+				label: t.title,
+				value: String( t.id ),
+			} ) ),
+		];
+		return [
+			el( SelectControl, {
+				key: 'template',
+				label: __( 'Default teaser template', 'presswow-teasersystem' ),
+				value: String(
+					parseInt( meta[ K.defaultTemplateId ] || 0, 10 )
+				),
+				options,
+				onChange: bind(
+					K.defaultTemplateId,
+					( v ) => parseInt( v, 10 ) || 0
+				),
+			} ),
+			el( TextControl, {
+				key: 'title',
+				label: __( 'Teaser title override', 'presswow-teasersystem' ),
+				value: meta[ K.titleOverride ] || '',
+				onChange: bind( K.titleOverride ),
+			} ),
+			el( TextareaControl, {
+				key: 'excerpt',
+				label: __( 'Teaser excerpt override', 'presswow-teasersystem' ),
+				value: meta[ K.excerptOverride ] || '',
+				onChange: bind( K.excerptOverride ),
+			} ),
+			el( ImageOverrideField, {
+				key: 'image',
+				imageId: parseInt( meta[ K.imageOverrideId ] || 0, 10 ),
+				onChange: bind( K.imageOverrideId ),
+			} ),
+		];
 	}
 
 	function TeaserDocumentPanel() {
-		const postType = useSelect( function ( select ) {
-			return select( 'core/editor' ).getCurrentPostType();
-		}, [] );
-		const postId = useSelect( function ( select ) {
+		const { postType, postId } = wp.data.useSelect( ( select ) => {
 			const editor = select( 'core/editor' );
-			return editor.getCurrentPostId ? editor.getCurrentPostId() : 0;
+			return {
+				postType: editor?.getCurrentPostType?.(),
+				postId: editor?.getCurrentPostId?.() || 0,
+			};
 		}, [] );
-		const metaProp = useEntityProp( 'postType', postType, 'meta' );
-		const entityMeta = metaProp[ 0 ];
-		const meta = useMemo(
-			function () {
-				return entityMeta || {};
-			},
-			[ entityMeta ]
+		const [ entityMeta, setMeta ] = wp.coreData.useEntityProp(
+			'postType',
+			postType,
+			'meta'
 		);
-		const setMeta = metaProp[ 1 ];
-		const postTypes = useMemo( function () {
-			return Array.isArray( config.postTypes ) ? config.postTypes : [];
-		}, [] );
-		const templatesState = useState( [] );
-		const templates = templatesState[ 0 ];
-		const setTemplates = templatesState[ 1 ];
-		const templatesLoadedState = useState( false );
-		const templatesLoaded = templatesLoadedState[ 0 ];
-		const setTemplatesLoaded = templatesLoadedState[ 1 ];
+		const [ templates, setTemplates ] = useState( [] );
+		const [ templatesLoaded, setTemplatesLoaded ] = useState( false );
 		const isTemplate = postType === config.templatePostType;
-		const publicTypeNames = useMemo(
-			function () {
-				return postTypes.map( function ( item ) {
-					return item.name;
-				} );
-			},
-			[ postTypes ]
-		);
-		const isPublicPostType = publicTypeNames.indexOf( postType ) !== -1;
+		const isPublic = postTypes.some( ( pt ) => pt.name === postType );
 
-		useEffect(
-			function () {
-				const editorDispatch =
-					wp.data && wp.data.dispatch
-						? wp.data.dispatch( 'core/editor' )
-						: null;
+		useEffect( () => {
+			if ( isTemplate ) {
+				wp.data
+					?.dispatch?.( 'core/editor' )
+					?.removeEditorPanel?.( 'post-status' );
+			}
+		}, [ isTemplate ] );
 
-				if (
-					isTemplate &&
-					editorDispatch &&
-					editorDispatch.removeEditorPanel
-				) {
-					editorDispatch.removeEditorPanel( 'post-status' );
-				}
-			},
-			[ isTemplate ]
-		);
+		useEffect( () => {
+			let active = true;
+			setTemplatesLoaded( false );
+			if ( isTemplate || ! isPublic ) {
+				setTemplates( [] );
+				return;
+			}
+			apiFetch( {
+				path: buildPath( '/templates', {
+					post_type: postType,
+					post_id: postId,
+				} ),
+			} )
+				.then( ( next ) => active && setTemplates( next ) )
+				.catch( () => active && setTemplates( [] ) )
+				.finally( () => active && setTemplatesLoaded( true ) );
+			return () => {
+				active = false;
+			};
+		}, [ postType, postId, isTemplate, isPublic ] );
 
-		useEffect(
-			function () {
-				let cancelled = false;
-
-				setTemplatesLoaded( false );
-
-				if ( isTemplate || ! postType || ! isPublicPostType ) {
-					setTemplates( [] );
-					return;
-				}
-
-				apiFetch( {
-					path: buildPath( '/templates', {
-						post_type: postType,
-						post_id: postId,
-					} ),
-				} )
-					.then( function ( nextTemplates ) {
-						if ( ! cancelled ) {
-							setTemplates( nextTemplates );
-						}
-					} )
-					.catch( function () {
-						if ( ! cancelled ) {
-							setTemplates( [] );
-						}
-					} )
-					.finally( function () {
-						if ( ! cancelled ) {
-							setTemplatesLoaded( true );
-						}
-					} );
-
-				return function () {
-					cancelled = true;
-				};
-			},
-			[
-				postType,
-				postId,
-				isTemplate,
-				isPublicPostType,
-				setTemplates,
-				setTemplatesLoaded,
-			]
+		const patchMeta = useCallback(
+			( patch ) => setMeta( { ...( entityMeta || {} ), ...patch } ),
+			[ entityMeta, setMeta ]
 		);
 
-		const getLatestMeta = useCallback(
-			function () {
-				const editorStore =
-					wp.data && wp.data.select
-						? wp.data.select( 'core/editor' )
-						: null;
-				return editorStore && editorStore.getEditedPostAttribute
-					? editorStore.getEditedPostAttribute( 'meta' ) || meta
-					: meta;
-			},
-			[ meta ]
-		);
+		useEffect( () => {
+			const id = parseInt( entityMeta?.[ K.defaultTemplateId ] || 0, 10 );
+			const match =
+				id > 0 && templatesLoaded
+					? templates.find(
+							( t ) =>
+								t.id === id || t.translationIds?.includes( id )
+						)
+					: null;
+			if ( match && match.id !== id ) {
+				patchMeta( { [ K.defaultTemplateId ]: match.id } );
+			}
+		}, [ entityMeta, templates, templatesLoaded, patchMeta ] );
 
-		const updateMeta = useCallback(
-			function ( key, value ) {
-				const next = {};
-				next[ key ] = value;
-				setMeta( Object.assign( {}, getLatestMeta() || {}, next ) );
-			},
-			[ getLatestMeta, setMeta ]
-		);
-
-		function toggleArrayValue( key, value, checked ) {
-			const latestMeta = getLatestMeta() || {};
-			const current = Array.isArray( latestMeta[ key ] )
-				? latestMeta[ key ]
-				: [];
-			const next = checked
-				? current
-						.concat( [ value ] )
-						.filter( function ( item, index, list ) {
-							return list.indexOf( item ) === index;
-						} )
-				: current.filter( function ( item ) {
-						return item !== value;
-					} );
-			updateMeta( key, next );
-		}
-
-		useEffect(
-			function () {
-				const defaultTemplateId = parseInt(
-					meta[ metaKeys.defaultTemplateId ] || 0,
-					10
-				);
-				const translatedTemplate =
-					defaultTemplateId > 0 && templatesLoaded
-						? findTemplateForId( templates, defaultTemplateId )
-						: null;
-
-				if (
-					translatedTemplate &&
-					translatedTemplate.id !== defaultTemplateId
-				) {
-					updateMeta(
-						metaKeys.defaultTemplateId,
-						translatedTemplate.id
-					);
-				}
-			},
-			[ meta, templates, templatesLoaded, updateMeta ]
-		);
-
-		if ( ! isTemplate && ! isPublicPostType ) {
+		if ( ! isTemplate && ! isPublic ) {
 			return null;
 		}
 
+		const meta = entityMeta || {};
 		return el(
-			DocumentSettingPanel,
+			wp.editor.PluginDocumentSettingPanel,
 			{
 				name: 'pwts-teaser-panel',
 				title: __( 'Teaser', 'presswow-teasersystem' ),
 				className: 'pwts-document-panel',
 			},
-			isTemplate
-				? el( TemplateSettings, {
-						meta,
-						postTypes,
-						updateMeta,
-						toggleArrayValue,
-					} )
-				: el( PostTeaserSettings, {
-						meta,
-						templates,
-						updateMeta,
-					} )
-		);
-	}
-
-	function TemplateSettings( props ) {
-		const meta = props.meta;
-		const assigned = Array.isArray( meta[ metaKeys.assignedPostTypes ] )
-			? meta[ metaKeys.assignedPostTypes ]
-			: [];
-		const defaults = Array.isArray( meta[ metaKeys.defaultPostTypes ] )
-			? meta[ metaKeys.defaultPostTypes ]
-			: [];
-
-		return el(
-			components.Flex,
-			{
-				direction: 'column',
-				gap: 4,
-				align: 'stretch',
-			},
 			el(
-				components.BaseControl,
-				{
-					id: 'pwts-assigned-post-types',
-					label: __( 'Assigned post types', 'presswow-teasersystem' ),
-					help: __(
-						'Assign this template to public post types.',
-						'presswow-teasersystem'
-					),
-				},
-				el(
-					'div',
-					{
-						id: 'pwts-assigned-post-types',
-						className: 'pwts-editor-checkbox-list',
-					},
-					props.postTypes.map( function ( item ) {
-						return el( components.CheckboxControl, {
-							key: item.name,
-							label: item.label,
-							checked: assigned.indexOf( item.name ) !== -1,
-							onChange( checked ) {
-								props.toggleArrayValue(
-									metaKeys.assignedPostTypes,
-									item.name,
-									checked
-								);
-								if (
-									! checked &&
-									defaults.indexOf( item.name ) !== -1
-								) {
-									props.toggleArrayValue(
-										metaKeys.defaultPostTypes,
-										item.name,
-										false
-									);
-								}
-							},
-						} );
-					} )
-				)
-			),
-			el(
-				components.BaseControl,
-				{
-					id: 'pwts-default-post-types',
-					label: __( 'Default post types', 'presswow-teasersystem' ),
-					help: __(
-						'Mark this template as the default for assigned post types.',
-						'presswow-teasersystem'
-					),
-				},
-				el(
-					'div',
-					{
-						id: 'pwts-default-post-types',
-						className: 'pwts-editor-checkbox-list',
-					},
-					props.postTypes.map( function ( item ) {
-						const enabled = assigned.indexOf( item.name ) !== -1;
-						return el( components.CheckboxControl, {
-							key: item.name,
-							label: item.label,
-							disabled: ! enabled,
-							checked:
-								enabled && defaults.indexOf( item.name ) !== -1,
-							onChange( checked ) {
-								props.toggleArrayValue(
-									metaKeys.defaultPostTypes,
-									item.name,
-									checked
-								);
-							},
-						} );
-					} )
-				)
-			),
-			el( components.ToggleControl, {
-				label: __( 'Whole teaser clickable', 'presswow-teasersystem' ),
-				checked: !! meta[ metaKeys.wholeClickable ],
-				onChange( value ) {
-					props.updateMeta( metaKeys.wholeClickable, !! value );
-				},
-			} )
-		);
-	}
-
-	function PostTeaserSettings( props ) {
-		const meta = props.meta;
-		const imageId = parseInt( meta[ metaKeys.imageOverrideId ] || 0, 10 );
-		const image = useSelect(
-			function ( select ) {
-				const core = select( 'core' );
-				if ( ! imageId || ! core ) {
-					return null;
-				}
-
-				if ( core.getEntityRecord ) {
-					return core.getEntityRecord(
-						'postType',
-						'attachment',
-						imageId
-					);
-				}
-
-				return core.getMedia ? core.getMedia( imageId ) : null;
-			},
-			[ imageId ]
-		);
-		let imageUrl = '';
-		if (
-			image &&
-			image.media_details &&
-			image.media_details.sizes &&
-			image.media_details.sizes.thumbnail
-		) {
-			imageUrl = image.media_details.sizes.thumbnail.source_url;
-		} else if ( image && image.source_url ) {
-			imageUrl = image.source_url;
-		}
-		const imageAlt =
-			image && image.alt_text
-				? image.alt_text
-				: __( 'Selected teaser image', 'presswow-teasersystem' );
-		let imagePreview = null;
-		if ( imageId && imageUrl ) {
-			imagePreview = el(
-				'figure',
-				{ className: 'pwts-editor-image__preview' },
-				el( 'img', { src: imageUrl, alt: imageAlt } )
-			);
-		} else if ( imageId ) {
-			imagePreview = el( components.Spinner );
-		}
-
-		return el(
-			components.Flex,
-			{
-				direction: 'column',
-				gap: 4,
-				align: 'stretch',
-			},
-			el( TemplateSelect, {
-				label: __( 'Default teaser template', 'presswow-teasersystem' ),
-				value: parseInt( meta[ metaKeys.defaultTemplateId ] || 0, 10 ),
-				templates: props.templates,
-				onChange( value ) {
-					props.updateMeta( metaKeys.defaultTemplateId, value );
-				},
-			} ),
-			el( components.TextControl, {
-				label: __( 'Teaser title override', 'presswow-teasersystem' ),
-				value: meta[ metaKeys.titleOverride ] || '',
-				onChange( value ) {
-					props.updateMeta( metaKeys.titleOverride, value );
-				},
-			} ),
-			el( components.TextareaControl, {
-				label: __( 'Teaser excerpt override', 'presswow-teasersystem' ),
-				value: meta[ metaKeys.excerptOverride ] || '',
-				onChange( value ) {
-					props.updateMeta( metaKeys.excerptOverride, value );
-				},
-			} ),
-			el(
-				components.BaseControl,
-				{
-					id: 'pwts-teaser-image-override',
-					label: __(
-						'Teaser image override',
-						'presswow-teasersystem'
-					),
-				},
-				el(
-					blockEditor.MediaUploadCheck,
-					null,
-					el( blockEditor.MediaUpload, {
-						onSelect( media ) {
-							props.updateMeta(
-								metaKeys.imageOverrideId,
-								media && media.id ? media.id : 0
-							);
-						},
-						allowedTypes: [ 'image' ],
-						value: imageId,
-						render( renderProps ) {
-							return el(
-								'div',
-								{ className: 'pwts-editor-image' },
-								imagePreview,
-								el(
-									'div',
-									{ className: 'pwts-editor-image__actions' },
-									el(
-										components.Button,
-										{
-											variant: 'secondary',
-											onClick: renderProps.open,
-										},
-										imageId
-											? __(
-													'Replace image',
-													'presswow-teasersystem'
-												)
-											: __(
-													'Select image',
-													'presswow-teasersystem'
-												)
-									),
-									imageId
-										? el(
-												components.Button,
-												{
-													isDestructive: true,
-													variant: 'link',
-													onClick() {
-														props.updateMeta(
-															metaKeys.imageOverrideId,
-															0
-														);
-													},
-												},
-												__(
-													'Remove',
-													'presswow-teasersystem'
-												)
-											)
-										: null
-								)
-							);
-						},
-					} )
-				)
+				Flex,
+				{ direction: 'column', gap: 4, align: 'stretch' },
+				isTemplate
+					? templateControls( meta, patchMeta )
+					: postControls( meta, templates, patchMeta )
 			)
 		);
 	}
 
-	if ( DocumentSettingPanel && useEntityProp ) {
-		registerPlugin( 'pwts-teaser-settings', {
-			render: TeaserDocumentPanel,
-			icon: 'welcome-widgets-menus',
-		} );
-	}
+	wp.plugins.registerPlugin( 'pwts-teaser-settings', {
+		render: TeaserDocumentPanel,
+		icon,
+	} );
 } )( window.wp, window.pwtsEditorConfig );

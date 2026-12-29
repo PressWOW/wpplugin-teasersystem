@@ -1,184 +1,87 @@
 <?php
 /**
- * Provider-neutral multilingual boundary tests.
+ * Provider-neutral multilingual unit tests.
  */
 
 declare( strict_types=1 );
 
-namespace {
-	if ( ! function_exists( 'absint' ) ) {
-		function absint( mixed $maybeint ): int {
-			return abs( (int) $maybeint );
-		}
-	}
-
-	if ( ! function_exists( 'sanitize_key' ) ) {
-		function sanitize_key( string $key ): string {
-			return (string) preg_replace( '/[^a-z0-9_\-]/', '', strtolower( $key ) );
-		}
-	}
-}
-
-namespace PressWOW\Tests\Unit {
+namespace PressWOW\Tests\Unit;
 
 use PHPUnit\Framework\TestCase;
 use PressWOW\TeaserSystem\Integrations\Multilingual_Integration;
-use PressWOW\TeaserSystem\Integrations\Polylang_Integration;
-use PressWOW\TeaserSystem\Services\Post_Type_Service;
+use PressWOW\TeaserSystem\Meta_Keys;
+use PressWOW\TeaserSystem\PostTypes\Teaser_Template_Post_Type;
 
+/**
+ * Isolated per-test processes keep global provider stubs from leaking across tests.
+ *
+ * @runTestsInSeparateProcesses
+ * @preserveGlobalState disabled
+ */
 final class Multilingual_Integration_Test extends TestCase {
-	public function test_provider_selection_prefers_presswow_over_polylang(): void {
-		$integration = $this->integration(
-			array(
-				'pwmlang_get_post_translations',
-				'pll_get_post_translations',
-			)
+	private function load_provider_stubs(): void {
+		require_once dirname( __DIR__ ) . '/stubs-pwmlang.php';
+	}
+
+	public function test_neutral_fallback_when_provider_is_unavailable(): void {
+		$integration = new Multilingual_Integration();
+
+		self::assertSame( 'none', $integration->provider() );
+		self::assertSame( 'off', $integration->content_mode( Teaser_Template_Post_Type::POST_TYPE ) );
+		self::assertSame( 'direct', $integration->with_all_languages( static fn(): string => 'direct' ) );
+		self::assertSame( array( 42 ), $integration->get_template_translation_ids( 42 ) );
+		self::assertSame( array(), $integration->get_template_translation_ids( 0 ) );
+		self::assertSame( 42, $integration->get_template_for_post_language( 42, 7 ) );
+		self::assertSame( 7, $integration->get_target_for_current_language( 7, 9 ) );
+	}
+
+	public function test_provider_detection_and_explicit_content_modes(): void {
+		$this->load_provider_stubs();
+		$GLOBALS['pwts_test_pwmlang_modes'] = array(
+			Teaser_Template_Post_Type::POST_TYPE => 'linked',
+			'post'                               => 'integrated',
+			'page'                               => 'unexpected',
 		);
+
+		$integration = new Multilingual_Integration();
 
 		self::assertSame( 'presswow-multilanguage', $integration->provider() );
-
-		$exists   = static fn( string $function_name ): bool => in_array(
-			$function_name,
-			array( 'pwmlang_get_post_translations', 'pll_get_post_translations' ),
-			true
-		);
-		$polylang = new Polylang_Integration( new Post_Type_Service(), $exists );
-
-		self::assertFalse( $polylang->is_active() );
-		self::assertSame(
-			array( 'post' => 'post' ),
-			$polylang->register_translatable_post_type(
-				array(
-					'post'          => 'post',
-					'pwts_template' => 'pwts_template',
-				),
-				false
-			)
-		);
-	}
-
-	public function test_provider_selection_uses_polylang_then_neutral_fallback(): void {
-		self::assertSame( 'polylang', $this->integration( array( 'pll_get_post_translations' ) )->provider() );
-		self::assertSame( 'none', $this->integration( array() )->provider() );
-	}
-
-	public function test_linked_integrated_and_off_modes_are_explicit(): void {
-		$calls       = array();
-		$integration = $this->integration(
-			array( 'pwmlang_get_post_translations', 'pwmlang_get_post_type_mode' ),
-			static function ( string $function_name, array $arguments ) use ( &$calls ): mixed {
-				$calls[] = array( $function_name, $arguments );
-
-				return array(
-					'pwts_template' => 'linked',
-					'post'          => 'integrated',
-				)[ $arguments[0] ] ?? 'off';
-			}
-		);
-
-		self::assertSame( 'linked', $integration->content_mode( 'pwts_template' ) );
+		self::assertSame( 'linked', $integration->content_mode( Teaser_Template_Post_Type::POST_TYPE ) );
 		self::assertSame( 'integrated', $integration->content_mode( 'post' ) );
 		self::assertSame( 'off', $integration->content_mode( 'page' ) );
-		self::assertSame( 'pwmlang_get_post_type_mode', $calls[0][0] );
+		self::assertSame( 'off', $integration->content_mode( 'unconfigured' ) );
 	}
 
-	public function test_authorized_all_language_scope_and_denied_fallback_are_distinct(): void {
-		$authorized = $this->integration(
-			array( 'pwmlang_get_post_translations', 'pwmlang_with_all_languages' ),
-			static function ( string $function_name, array $arguments ): mixed {
-				if ( 'pwmlang_with_all_languages' === $function_name ) {
-					return $arguments[0]();
-				}
+	public function test_all_language_scope_runs_authorized_and_falls_back_when_denied(): void {
+		$this->load_provider_stubs();
+		$integration = new Multilingual_Integration();
 
-				return 'linked';
-			}
-		);
+		$GLOBALS['pwts_test_pwmlang_all_allowed'] = true;
+		self::assertSame( 'authorized', $integration->with_all_languages( static fn(): string => 'authorized' ) );
 
-		self::assertSame( 'authorized', $authorized->with_all_languages( static fn(): string => 'authorized' ) );
-
-		$denied = $this->integration(
-			array( 'pwmlang_get_post_translations', 'pwmlang_with_all_languages' ),
-			static function ( string $function_name, array $arguments ): mixed {
-				unset( $arguments );
-
-				return 'pwmlang_with_all_languages' === $function_name ? null : 'linked';
-			}
-		);
-
-		self::assertSame( 'normal-scope', $denied->with_all_languages( static fn(): string => 'normal-scope' ) );
+		$GLOBALS['pwts_test_pwmlang_all_allowed'] = false;
+		self::assertSame( 'normal-scope', $integration->with_all_languages( static fn(): string => 'normal-scope' ) );
 	}
 
-	public function test_assignment_and_default_fields_use_documented_linked_storage_contract(): void {
-		$integration = $this->integration( array( 'pwmlang_get_post_translations' ) );
-		$fields      = $integration->register_post_fields( array(), 'pwts_template' );
+	public function test_register_post_fields_exposes_linked_template_meta_contract(): void {
+		$integration = new Multilingual_Integration();
+		$existing    = array( 'core' => array( 'key' => 'core' ) );
+		$fields      = $integration->register_post_fields( $existing, Teaser_Template_Post_Type::POST_TYPE );
 
-		self::assertSame( '_pwts_assigned_post_types', $fields['pwts_assigned_post_types']['meta_key'] );
-		self::assertSame( '_pwts_default_post_types', $fields['pwts_default_post_types']['meta_key'] );
-		self::assertTrue( $fields['pwts_assigned_post_types']['copy'] );
-		self::assertTrue( $fields['pwts_assigned_post_types']['link'] );
-		self::assertTrue( $fields['pwts_default_post_types']['copy'] );
-		self::assertTrue( $fields['pwts_default_post_types']['link'] );
-		self::assertSame( array(), $integration->register_post_fields( array(), 'post' ) );
-	}
+		self::assertArrayHasKey( 'core', $fields );
+		self::assertSame( $existing, $integration->register_post_fields( $existing, 'post' ) );
 
-	public function test_polylang_integration_uses_injected_function_wrappers_consistently(): void {
-		$calls     = array();
-		$available = array(
-			'pll_get_post_translations',
-			'pll_get_post_language',
-			'pll_current_language',
-			'pll_get_post',
-		);
-		$exists    = static fn( string $function_name ): bool => in_array( $function_name, $available, true );
-		$caller    = static function ( string $function_name, array $arguments ) use ( &$calls ): mixed {
-			$calls[] = array( $function_name, $arguments );
-
-			return match ( $function_name ) {
-				'pll_get_post_translations' => array(
-					'en' => 10,
-					'de' => 20,
-				),
-				'pll_get_post_language'     => 99 === ( $arguments[0] ?? 0 ) ? 'fr' : '',
-				'pll_current_language'      => 'de',
-				'pll_get_post'              => match ( $arguments[1] ?? '' ) {
-					'de'    => 31,
-					'fr'    => 32,
-					default => 0,
-				},
-				default                     => null,
-			};
-		};
-
-		$polylang = new Polylang_Integration( new Post_Type_Service(), $exists, $caller );
-
-		self::assertTrue( $polylang->is_active() );
-		self::assertSame( array( 10, 20 ), $polylang->get_template_translation_ids( 10 ) );
-		self::assertSame( 31, $polylang->get_target_for_current_language( 30 ) );
-		self::assertSame( 32, $polylang->get_target_for_current_language( 30, 99 ) );
-		self::assertSame(
+		foreach (
 			array(
-				array( 'pll_get_post_translations', array( 10 ) ),
-				array( 'pll_current_language', array( 'slug' ) ),
-				array( 'pll_get_post', array( 30, 'de' ) ),
-				array( 'pll_get_post_language', array( 99, 'slug' ) ),
-				array( 'pll_get_post', array( 30, 'fr' ) ),
-			),
-			$calls
-		);
+				'pwts_assigned_post_types' => Meta_Keys::ASSIGNED_POST_TYPES,
+				'pwts_default_post_types'  => Meta_Keys::DEFAULT_POST_TYPES,
+			) as $field_key => $meta_key
+		) {
+			self::assertSame( $meta_key, $fields[ $field_key ]['meta_key'] );
+			self::assertTrue( $fields[ $field_key ]['copy'] );
+			self::assertTrue( $fields[ $field_key ]['link'] );
+			self::assertTrue( $fields[ $field_key ]['validator']( array( 'post' ) ) );
+			self::assertFalse( $fields[ $field_key ]['validator']( 'post' ) );
+		}
 	}
-
-	/**
-	 * @param array<int, string> $available_functions Available optional functions.
-	 * @param callable|null      $caller              Optional function caller.
-	 */
-	private function integration( array $available_functions, ?callable $caller = null ): Multilingual_Integration {
-		$exists = static fn( string $function_name ): bool => in_array( $function_name, $available_functions, true );
-
-		return new Multilingual_Integration(
-			new Polylang_Integration( new Post_Type_Service() ),
-			$exists,
-			$caller
-		);
-	}
-}
 }

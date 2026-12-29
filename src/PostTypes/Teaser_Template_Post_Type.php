@@ -9,50 +9,26 @@ declare( strict_types=1 );
 
 namespace PressWOW\TeaserSystem\PostTypes;
 
-/**
- * Registers the teaser template CPT.
- */
 class Teaser_Template_Post_Type {
 
 	public const POST_TYPE = 'pwts_template';
 
-	/**
-	 * Post statuses that exclude a template from editorial/frontend use.
-	 *
-	 * @var array<int, string>
-	 */
-	public const EXCLUDED_TEMPLATE_STATUSES = array( 'trash', 'auto-draft' );
+	/** @var array<int, string> */
+	public const EXCLUDED_TEMPLATE_STATUSES = array( 'trash', 'auto-draft', 'inherit' );
 
-	/**
-	 * Check whether a template ID resolves to a usable template record.
-	 *
-	 * @param int $template_id Template ID.
-	 * @return bool
-	 */
-	public static function is_usable_template( int $template_id ): bool {
-		if ( $template_id <= 0 || self::POST_TYPE !== get_post_type( $template_id ) ) {
-			return false;
-		}
-
-		$status = get_post_status( $template_id );
-
-		return is_string( $status ) && ! in_array( $status, self::EXCLUDED_TEMPLATE_STATUSES, true );
+	public static function is_usable_post( \WP_Post $post ): bool {
+		return self::POST_TYPE === $post->post_type && ! in_array( $post->post_status, self::EXCLUDED_TEMPLATE_STATUSES, true );
 	}
 
-	/**
-	 * Register hooks.
-	 *
-	 * @return void
-	 */
+	public static function is_usable_template( int $template_id ): bool {
+		$post = $template_id > 0 ? get_post( $template_id ) : null;
+		return $post instanceof \WP_Post && self::is_usable_post( $post );
+	}
+
 	public function register_hooks(): void {
 		add_action( 'init', array( $this, 'register' ) );
 	}
 
-	/**
-	 * Register post type.
-	 *
-	 * @return void
-	 */
 	public function register(): void {
 		register_post_type(
 			self::POST_TYPE,

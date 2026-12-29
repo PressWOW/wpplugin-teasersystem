@@ -1,142 +1,48 @@
 const path = require( 'path' );
+const {
+	React,
+	act,
+	createWpComponents,
+	createWpData,
+	deferred,
+	flushPromises,
+	mount,
+} = require( './wp-mock-helpers' );
 
-function deferred() {
-	let resolve;
-	let reject;
-	const promise = new Promise( ( promiseResolve, promiseReject ) => {
-		resolve = promiseResolve;
-		reject = promiseReject;
-	} );
+const el = React.createElement;
 
-	return { promise, reject, resolve };
-}
-
-async function flushPromises() {
-	await Promise.resolve();
-	await Promise.resolve();
-}
-
-function createElement( type, props, ...children ) {
-	if ( 'function' === typeof type ) {
-		return type( { ...( props || {} ), children } );
-	}
-
-	return {
-		type,
-		props: props || {},
-		children,
-	};
-}
-
-function component( name ) {
-	return function marker( props ) {
-		return {
-			type: name,
-			props: props || {},
-			children: props && props.children ? props.children : [],
-		};
-	};
-}
-
-function collectText( node ) {
-	if ( null === node || undefined === node || false === node ) {
-		return [];
-	}
-
-	if ( 'string' === typeof node || 'number' === typeof node ) {
-		return [ String( node ) ];
-	}
-
-	if ( Array.isArray( node ) ) {
-		return node.flatMap( collectText );
-	}
-
-	return collectText( node.children || [] );
-}
-
-function findNodes( node, predicate ) {
-	if ( null === node || undefined === node || false === node ) {
-		return [];
-	}
-
-	if ( Array.isArray( node ) ) {
-		return node.flatMap( ( item ) => findNodes( item, predicate ) );
-	}
-
-	if ( 'object' !== typeof node ) {
-		return [];
-	}
-
-	return [
-		...( predicate( node ) ? [ node ] : [] ),
-		...findNodes( node.children || [], predicate ),
-		...findNodes( node.props && node.props.children ? node.props.children : [], predicate ),
-	];
-}
-
-function loadBlockScript( optionsOrExisting = false ) {
+function loadBlockScript( options = {} ) {
 	jest.resetModules();
 
-	const options =
-		'boolean' === typeof optionsOrExisting
-			? { hasExistingBlock: optionsOrExisting }
-			: optionsOrExisting || {};
-	const hasExistingBlock = !! options.hasExistingBlock;
+	const hooks = { lastLinkControl: null };
 	const registerBlockType = jest.fn();
-	const unregisterBlockType = jest.fn();
-	const useBlockProps = jest.fn( ( props ) => props || {} );
-	const effects = [];
-	const stateSetters = [];
+	const updateCategory = jest.fn();
+	const currentPostId =
+		undefined !== options.currentPostId ? options.currentPostId : 99;
+	const select = jest.fn( ( store ) =>
+		'core/editor' === store
+			? { getCurrentPostId: () => currentPostId }
+			: {}
+	);
 
 	global.window.wp = {
-		apiFetch: jest.fn( () => Promise.resolve( [] ) ),
-		blocks: {
-			getBlockType: jest.fn( () => ( hasExistingBlock ? {} : undefined ) ),
-			registerBlockType,
-			unregisterBlockType,
-		},
+		apiFetch: options.apiFetch || jest.fn( () => Promise.resolve( [] ) ),
+		blocks: { registerBlockType, updateCategory },
 		blockEditor: {
-			BlockControls: 'BlockControls',
-			InspectorControls: 'InspectorControls',
-			LinkControl: component( 'LinkControl' ),
-			ToolbarGroup: 'ToolbarGroup',
-			useBlockProps,
+			BlockControls: ( { children } ) =>
+				el( 'div', { 'data-block-controls': '1' }, children ),
+			InspectorControls: ( { children } ) =>
+				el( 'aside', { 'data-inspector': '1' }, children ),
+			LinkControl: ( props ) => {
+				hooks.lastLinkControl = props;
+				return el( 'div', { 'data-link-control': '1' } );
+			},
+			useBlockProps: ( props ) => props || {},
 		},
-		components: {
-			Dropdown: component( 'Dropdown' ),
-			Notice: component( 'Notice' ),
-			PanelBody: component( 'PanelBody' ),
-			RadioControl: component( 'RadioControl' ),
-			Spinner: component( 'Spinner' ),
-			ToolbarButton: component( 'ToolbarButton' ),
-		},
-		data:
-			undefined !== options.currentPostId
-				? {
-						select: jest.fn( ( store ) =>
-							'core/editor' === store
-								? {
-										getCurrentPostId: () => options.currentPostId,
-								  }
-								: {}
-						),
-				  }
-				: undefined,
-		element: {
-			Fragment: 'Fragment',
-			createElement,
-			useEffect: jest.fn( ( callback ) => {
-				effects.push( callback );
-			} ),
-			useState: jest.fn( ( initialValue ) => {
-				const setter = jest.fn();
-				stateSetters.push( setter );
-				return [ initialValue, setter ];
-			} ),
-		},
-		i18n: {
-			__: ( text ) => text,
-		},
+		components: createWpComponents( hooks ),
+		data: createWpData( select ),
+		element: React,
+		i18n: { __: ( text ) => text },
 	};
 
 	global.window.pwtsEditorConfig = {
@@ -147,12 +53,25 @@ function loadBlockScript( optionsOrExisting = false ) {
 	require( path.resolve( __dirname, '../../blocks/teaser/index.js' ) );
 
 	return {
-		effects,
+		Edit: registerBlockType.mock.calls[ 0 ][ 1 ].edit,
+		hooks,
 		registerBlockType,
-		stateSetters,
-		unregisterBlockType,
-		useBlockProps,
+		settings: registerBlockType.mock.calls[ 0 ][ 1 ],
+		updateCategory,
 	};
+}
+
+function routeApiFetch( handlers ) {
+	return jest.fn( ( req ) => {
+		for ( const [ prefix, handler ] of Object.entries( handlers ) ) {
+			if ( req.path.startsWith( prefix ) ) {
+				return 'function' === typeof handler
+					? handler( req )
+					: Promise.resolve( handler );
+			}
+		}
+		return Promise.resolve( [] );
+	} );
 }
 
 describe( 'teaser block editor script', () => {
@@ -161,263 +80,279 @@ describe( 'teaser block editor script', () => {
 		delete global.window.pwtsEditorConfig;
 	} );
 
-	it( 'registers the dynamic teaser block with the expected editor contract', () => {
-		const { registerBlockType } = loadBlockScript( true );
+	it( 'registers dynamic pwts/teaser block with null save, updates category icon, and stays idle when postId is 0', () => {
+		const { Edit, registerBlockType, settings, updateCategory } =
+			loadBlockScript();
 
+		expect( updateCategory ).toHaveBeenCalledWith(
+			'pwts',
+			expect.objectContaining( { icon: expect.anything() } )
+		);
 		expect( registerBlockType ).toHaveBeenCalledWith(
 			'pwts/teaser',
 			expect.objectContaining( {
+				icon: expect.anything(),
 				edit: expect.any( Function ),
 				save: expect.any( Function ),
 			} )
 		);
-
-		const settings = registerBlockType.mock.calls[ 0 ][ 1 ];
-
 		expect( settings.save() ).toBeNull();
-	} );
 
-	it( 'renders the empty editor state without fetching when no post is selected', () => {
-		const { registerBlockType, useBlockProps } = loadBlockScript();
-		const settings = registerBlockType.mock.calls[ 0 ][ 1 ];
+		const mounted = mount(
+			el( Edit, { attributes: {}, setAttributes: jest.fn() } )
+		);
 
-		const tree = settings.edit( {
-			attributes: {},
-			setAttributes: jest.fn(),
-		} );
-
-		expect( useBlockProps ).toHaveBeenCalledWith( {
-			className: 'pwts-editor-block',
-		} );
 		expect( global.window.wp.apiFetch ).not.toHaveBeenCalled();
-		expect( collectText( tree ) ).toEqual(
-			expect.arrayContaining( [
-				'No post selected.',
-				'Use the block toolbar to select a post.',
-				'Select a linked post before choosing a teaser template.',
-			] )
-		);
+		expect(
+			mounted.container.querySelector( '[role="status"]' )
+		).not.toBeNull();
+		expect(
+			mounted.container.querySelector( '.pwts-editor-preview' )
+		).toBeNull();
+		mounted.unmount();
 	} );
 
-	it( 'keeps post selection in the toolbar and renders template choices in the sidebar', () => {
-		const { registerBlockType } = loadBlockScript();
-		const settings = registerBlockType.mock.calls[ 0 ][ 1 ];
+	it( 'fetches post and preview in parallel on mount, uses reactive useSelect contextPostId, switches template, and blocks preview link navigation', async () => {
+		const searchReq = deferred();
+		const previewReq = deferred();
+		const apiFetch = routeApiFetch( {
+			'/pwts/v1/search-posts': () => searchReq.promise,
+			'/pwts/v1/preview': () => previewReq.promise,
+			'/pwts/v1/templates': [
+				{ id: 42, title: 'Compact' },
+				{ id: 84, title: 'Wide' },
+			],
+		} );
 		const setAttributes = jest.fn();
+		const { Edit } = loadBlockScript( { apiFetch, currentPostId: 99 } );
 
-		global.window.wp.element.useState
-			.mockImplementationOnce( () => [
-				{
-					id: 123,
-					title: 'Selected target',
-					postType: 'post',
-					status: 'publish',
-					url: 'https://example.test/selected-target/',
-				},
-				jest.fn(),
-			] )
-			.mockImplementationOnce( () => [
-				[
-					{ id: 42, title: 'Compact template' },
-					{ id: 84, title: 'Wide template' },
-				],
-				jest.fn(),
-			] )
-			.mockImplementationOnce( () => [ true, jest.fn() ] )
-			.mockImplementation( ( initialValue ) => [ initialValue, jest.fn() ] );
-
-		const tree = settings.edit( {
-			attributes: {
-				postId: 123,
-				templateId: 42,
-			},
-			setAttributes,
-		} );
-		const dropdowns = findNodes( tree, ( node ) => 'Dropdown' === node.type );
-		const postPickerButton = dropdowns[ 0 ].props.renderToggle( {
-			isOpen: false,
-			onToggle: jest.fn(),
-		} );
-		const toolbarButtons = findNodes( tree, ( node ) => 'ToolbarButton' === node.type );
-		const inspectorControls = findNodes( tree, ( node ) => 'InspectorControls' === node.type );
-		const panelBodies = findNodes( tree, ( node ) => 'PanelBody' === node.type );
-		const radioControl = findNodes( tree, ( node ) => 'RadioControl' === node.type )[ 0 ];
-
-		expect( dropdowns ).toHaveLength( 1 );
-		expect( postPickerButton.props.label ).toBe( 'Change linked post' );
-		expect( toolbarButtons.map( ( button ) => button.props.label ) ).toEqual(
-			expect.arrayContaining( [
-				'Remove linked post',
-			] )
+		const mounted = mount(
+			el( Edit, {
+				attributes: { postId: 123, templateId: 42 },
+				setAttributes,
+			} )
 		);
-		expect( toolbarButtons.map( ( button ) => button.props.label ) ).not.toContain(
-			'Select teaser template'
-		);
-		expect( inspectorControls ).toHaveLength( 1 );
-		expect( panelBodies[ 0 ].props.title ).toBe( 'Teaser template' );
-		expect( radioControl.props.selected ).toBe( '42' );
-		expect( radioControl.props.options ).toEqual( [
-			{ label: 'Default', value: '0' },
-			{ label: 'Compact template', value: '42' },
-			{ label: 'Wide template', value: '84' },
-		] );
 
-		radioControl.props.onChange( '84' );
+		// Both /search-posts and /preview fire in parallel before /search-posts resolves.
+		expect( global.window.wp.data.useSelect ).toHaveBeenCalled();
+		expect( apiFetch ).toHaveBeenCalledWith( {
+			path: '/pwts/v1/search-posts?post_id=123',
+		} );
+		expect( apiFetch ).toHaveBeenCalledWith( {
+			path: '/pwts/v1/preview',
+			method: 'POST',
+			data: { postId: 123, templateId: 42, contextPostId: 99 },
+		} );
 
-		expect( setAttributes ).toHaveBeenCalledWith( { templateId: 84 } );
-	} );
-
-	it( 'ignores obsolete post, template, and preview responses after cleanup', async () => {
-		const postRequest = deferred();
-		const templateRequest = deferred();
-		const previewRequest = deferred();
-		const { effects, registerBlockType, stateSetters } = loadBlockScript();
-		const settings = registerBlockType.mock.calls[ 0 ][ 1 ];
-		const stateValues = [
+		searchReq.resolve( [
 			{
 				id: 123,
+				title: 'Selected target',
 				postType: 'post',
-				title: 'Selected post',
+				status: 'publish',
+				url: 'https://example.test/selected/',
 			},
-			[ { id: 42, title: 'Template' } ],
-			true,
-			'',
-			'',
-			false,
-			false,
-		];
-		let stateIndex = 0;
-
-		global.window.wp.apiFetch
-			.mockReturnValueOnce( postRequest.promise )
-			.mockReturnValueOnce( templateRequest.promise )
-			.mockReturnValueOnce( previewRequest.promise );
-		global.window.wp.element.useState.mockImplementation(
-			( initialValue ) => {
-				const index = stateIndex;
-				stateIndex += 1;
-				const setter = jest.fn();
-				stateSetters.push( setter );
-
-				return [ stateValues[ index ] ?? initialValue, setter ];
-			}
-		);
-
-		settings.edit( {
-			attributes: { postId: 123, templateId: 42 },
-			setAttributes: jest.fn(),
+		] );
+		previewReq.resolve( {
+			html: '<div data-pwts-teaser><a href="/selected">Target</a><span class="plain">Body</span></div>',
 		} );
-
-		const cleanups = [ effects[ 0 ](), effects[ 1 ](), effects[ 3 ]() ];
-		stateSetters.forEach( ( setter ) => setter.mockClear() );
-		cleanups.forEach( ( cleanup ) => cleanup() );
-
-		postRequest.resolve( [ { id: 123, title: 'Obsolete post' } ] );
-		templateRequest.reject( new Error( 'Obsolete template failure' ) );
-		previewRequest.resolve( { html: '<p>Obsolete preview</p>' } );
 		await flushPromises();
 
-		stateSetters.forEach( ( setter ) => {
-			expect( setter ).not.toHaveBeenCalled();
+		expect( apiFetch ).toHaveBeenCalledWith( {
+			path: '/pwts/v1/templates?post_type=post&post_id=123&contextPostId=99',
 		} );
+
+		// Switching radio option in inspector updates templateId.
+		const radios = mounted.container.querySelectorAll(
+			'aside input[type="radio"]'
+		);
+		expect( Array.from( radios ).map( ( r ) => r.value ) ).toEqual( [
+			'0',
+			'42',
+			'84',
+		] );
+		act( () => {
+			radios[ 2 ].click();
+		} );
+		expect( setAttributes ).toHaveBeenCalledWith( { templateId: 84 } );
+
+		// Clicking an anchor inside preview calls preventDefault; non-link clicks do not.
+		const anchor = mounted.container.querySelector(
+			'.pwts-editor-preview a'
+		);
+		const plain = mounted.container.querySelector(
+			'.pwts-editor-preview .plain'
+		);
+		const linkClick = new MouseEvent( 'click', {
+			bubbles: true,
+			cancelable: true,
+		} );
+		const plainClick = new MouseEvent( 'click', {
+			bubbles: true,
+			cancelable: true,
+		} );
+		anchor.dispatchEvent( linkClick );
+		plain.dispatchEvent( plainClick );
+		expect( linkClick.defaultPrevented ).toBe( true );
+		expect( plainClick.defaultPrevented ).toBe( false );
+
+		// Toolbar remove button clears postId and templateId.
+		act( () => {
+			mounted.container
+				.querySelector( 'button[data-icon="no-alt"]' )
+				.click();
+		} );
+		expect( setAttributes ).toHaveBeenCalledWith( {
+			postId: 0,
+			templateId: 0,
+		} );
+		mounted.unmount();
+
+		// Non-numeric site-editor ID is omitted from /templates and passed as 0 to /preview.
+		const siteApi = routeApiFetch( {
+			'/pwts/v1/search-posts': [
+				{ id: 123, title: 'T', postType: 'post', status: 'publish' },
+			],
+			'/pwts/v1/templates': [],
+			'/pwts/v1/preview': { html: '' },
+		} );
+		const site = loadBlockScript( {
+			apiFetch: siteApi,
+			currentPostId: 'twentytwentyfive//home',
+		} );
+		const siteMount = mount(
+			el( site.Edit, {
+				attributes: { postId: 123, templateId: 0 },
+				setAttributes: jest.fn(),
+			} )
+		);
+		await flushPromises();
+		expect( siteApi ).toHaveBeenCalledWith( {
+			path: '/pwts/v1/templates?post_type=post&post_id=123',
+		} );
+		expect( siteApi ).toHaveBeenCalledWith( {
+			path: '/pwts/v1/preview',
+			method: 'POST',
+			data: { postId: 123, templateId: 0, contextPostId: 0 },
+		} );
+		siteMount.unmount();
 	} );
 
-	it( 'selects a post optimistically without a duplicate request', () => {
-		const { registerBlockType, stateSetters } = loadBlockScript();
-		const settings = registerBlockType.mock.calls[ 0 ][ 1 ];
-		const setAttributes = jest.fn();
-		const tree = settings.edit( {
-			attributes: {},
-			setAttributes,
+	it( 'handles optimistic post selection, rejects non-post links, and reconciles translated template IDs', async () => {
+		const setAttributesSpy = jest.fn();
+		const { Edit, hooks } = loadBlockScript( {
+			apiFetch: jest.fn( () => new Promise( () => {} ) ),
 		} );
-		const dropdown = findNodes(
-			tree,
-			( node ) => 'Dropdown' === node.type
-		)[ 0 ];
-		const picker = dropdown.props.renderContent( { onClose: jest.fn() } );
-		const linkControl = findNodes(
-			picker,
-			( node ) => 'LinkControl' === node.type
-		)[ 0 ];
+		function Host() {
+			const [ attributes, setAttrs ] = React.useState( {} );
+			const setAttributes = React.useCallback( ( next ) => {
+				setAttributesSpy( next );
+				setAttrs( ( prev ) => ( { ...prev, ...next } ) );
+			}, [] );
+			return el( Edit, { attributes, setAttributes } );
+		}
+		const mounted = mount( el( Host ) );
 
-		linkControl.props.onChange( {
-			id: 123,
-			kind: 'post-type',
-			title: 'Selected target',
-			type: 'post',
-			url: 'https://example.test/selected-target/',
+		act( () => {
+			hooks.lastLinkControl.onChange( {
+				id: 123,
+				kind: 'post-type',
+				title: 'Selected target',
+				type: 'post',
+				url: 'https://example.test/selected/',
+			} );
 		} );
-
-		expect( setAttributes ).toHaveBeenCalledWith( {
+		expect( setAttributesSpy ).toHaveBeenCalledWith( {
 			postId: 123,
 			templateId: 0,
 		} );
-		expect( stateSetters[ 0 ] ).toHaveBeenCalledWith( {
-			id: 123,
-			postType: 'post',
-			postTypeLabel: 'post',
-			status: 'publish',
-			statusLabel: '',
-			title: 'Selected target',
+		expect( hooks.lastLinkControl.value ).toEqual(
+			expect.objectContaining( {
+				id: 123,
+				url: 'https://example.test/selected/',
+			} )
+		);
+
+		// Non-post-type selection clears attributes.
+		act( () => {
+			hooks.lastLinkControl.onChange( {
+				id: 5,
+				kind: 'taxonomy',
+				title: 'News',
+			} );
 		} );
-		expect( global.window.wp.apiFetch ).not.toHaveBeenCalled();
+		expect( setAttributesSpy ).toHaveBeenLastCalledWith( {
+			postId: 0,
+			templateId: 0,
+		} );
+		mounted.unmount();
+
+		// Wrong-language block templateId rewrites to matching sibling translation ID.
+		const reconcileAttrs = jest.fn();
+		const reconcileApi = routeApiFetch( {
+			'/pwts/v1/search-posts': [
+				{ id: 123, title: 'DE post', postType: 'post', status: 'publish' },
+			],
+			'/pwts/v1/templates': [
+				{ id: 84, title: 'DE Template', translationIds: [ 42, 84 ] },
+			],
+			'/pwts/v1/preview': { html: '<div data-pwts-teaser>DE</div>' },
+		} );
+		const reconciled = loadBlockScript( { apiFetch: reconcileApi } );
+		const recMount = mount(
+			el( reconciled.Edit, {
+				attributes: { postId: 123, templateId: 42 },
+				setAttributes: reconcileAttrs,
+			} )
+		);
+		await flushPromises();
+		expect( reconcileAttrs ).toHaveBeenCalledWith( { templateId: 84 } );
+		recMount.unmount();
 	} );
 
-	it( 'passes numeric contextPostId to /templates and /preview and omits non-numeric site-editor IDs', () => {
-		const { effects: numericEffects, registerBlockType: numericRegister } = loadBlockScript( {
-			currentPostId: 99,
+	it( 'surfaces preview errors in status bar and ignores late responses after unmount', async () => {
+		const errorApi = routeApiFetch( {
+			'/pwts/v1/search-posts': [
+				{ id: 123, title: 'Post', postType: 'post', status: 'publish' },
+			],
+			'/pwts/v1/templates': [ { id: 42, title: 'Card' } ],
+			'/pwts/v1/preview': () => Promise.reject( new Error( 'HTTP 500' ) ),
 		} );
-		const numericSettings = numericRegister.mock.calls[ 0 ][ 1 ];
-		const numericStates = [
-			{ id: 123, postType: 'post', title: 'Selected post' },
-			[ { id: 42, title: 'Template' } ],
-			true,
-			'',
-			'',
-			false,
-			false,
-		];
-		let stateIndex = 0;
-		global.window.wp.element.useState.mockImplementation(
-			( initialValue ) => [ numericStates[ stateIndex++ ] ?? initialValue, jest.fn() ]
+		const errBlock = loadBlockScript( { apiFetch: errorApi } );
+		const errMount = mount(
+			el( errBlock.Edit, {
+				attributes: { postId: 123, templateId: 42 },
+				setAttributes: jest.fn(),
+			} )
 		);
+		await flushPromises();
+		expect(
+			errMount.container.querySelector( '[role="status"]' ).textContent
+		).toContain( 'HTTP 500' );
+		errMount.unmount();
 
-		numericSettings.edit( {
-			attributes: { postId: 123, templateId: 42 },
-			setAttributes: jest.fn(),
+		const pendingSearch = deferred();
+		const pendingPreview = deferred();
+		const lateAttrs = jest.fn();
+		const lateBlock = loadBlockScript( {
+			apiFetch: routeApiFetch( {
+				'/pwts/v1/search-posts': () => pendingSearch.promise,
+				'/pwts/v1/preview': () => pendingPreview.promise,
+			} ),
 		} );
-		numericEffects[ 1 ]();
-		numericEffects[ 3 ]();
-
-		expect( global.window.wp.apiFetch ).toHaveBeenNthCalledWith( 1, {
-			path: '/pwts/v1/templates?post_type=post&post_id=123&contextPostId=99',
-		} );
-		expect( global.window.wp.apiFetch ).toHaveBeenNthCalledWith( 2, {
-			path: '/pwts/v1/preview',
-			method: 'POST',
-			data: {
-				postId: 123,
-				templateId: 42,
-				contextPostId: 99,
-			},
-		} );
-
-		const { effects: slugEffects, registerBlockType: slugRegister } = loadBlockScript( {
-			currentPostId: 'twentytwentyfive//home',
-		} );
-		const slugSettings = slugRegister.mock.calls[ 0 ][ 1 ];
-		stateIndex = 0;
-		global.window.wp.element.useState.mockImplementation(
-			( initialValue ) => [ numericStates[ stateIndex++ ] ?? initialValue, jest.fn() ]
+		const lateMount = mount(
+			el( lateBlock.Edit, {
+				attributes: { postId: 123, templateId: 42 },
+				setAttributes: lateAttrs,
+			} )
 		);
+		lateMount.unmount();
 
-		slugSettings.edit( {
-			attributes: { postId: 123, templateId: 42 },
-			setAttributes: jest.fn(),
-		} );
-		slugEffects[ 1 ]();
-
-		expect( global.window.wp.apiFetch ).toHaveBeenCalledWith( {
-			path: '/pwts/v1/templates?post_type=post&post_id=123',
-		} );
+		pendingSearch.resolve( [
+			{ id: 123, title: 'Late', postType: 'post', status: 'publish' },
+		] );
+		pendingPreview.resolve( { html: '<p>Late</p>' } );
+		await flushPromises();
+		expect( lateAttrs ).not.toHaveBeenCalled();
 	} );
 } );

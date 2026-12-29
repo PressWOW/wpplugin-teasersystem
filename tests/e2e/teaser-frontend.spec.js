@@ -5,70 +5,27 @@
  */
 
 const { test, expect } = require( '@wordpress/e2e-test-utils-playwright' );
-
-const POLYLANG_PLUGIN = 'polylang/polylang.php';
-
-async function activatePluginFile( requestUtils, plugin ) {
-	return requestUtils.rest( {
-		method: 'POST',
-		path: '/pwts-test/v1/plugins/activate',
-		data: { plugin },
-	} );
-}
-
-async function deactivatePluginFile( requestUtils, plugin ) {
-	return requestUtils.rest( {
-		method: 'POST',
-		path: '/pwts-test/v1/plugins/deactivate',
-		data: { plugin },
-	} );
-}
-
-async function expectPluginStatus( requestUtils, plugin, status ) {
-	const response = await requestUtils.rest( {
-		path: '/pwts-test/v1/plugins/status',
-		params: { plugin },
-	} );
-
-	expect( response.status ).toBe( status );
-}
+const {
+	TEMPLATE_REST_BASE,
+	attachRuntimeGuards,
+	createTemplate,
+	resetSite,
+	uploadPng,
+} = require( './helpers' );
 
 test.describe( 'PressWOW Teaser System frontend rendering', () => {
-	test.beforeEach( async ( { requestUtils } ) => {
-		await deactivatePluginFile( requestUtils, POLYLANG_PLUGIN );
-		await expectPluginStatus( requestUtils, POLYLANG_PLUGIN, 'inactive' );
-		await activatePluginFile(
-			requestUtils,
-			'presswow-teasersystem/presswow-teasersystem.php'
-		);
-		await requestUtils.deleteAllPages();
+	let guards;
 
-		const templates = await requestUtils.rest( {
-			path: '/wp/v2/pwts_template',
-			params: {
-				context: 'edit',
-				per_page: 100,
-				status: 'publish,future,draft,pending,private,trash',
-			},
-		} );
-
-		await Promise.all(
-			templates.map( ( template ) =>
-				requestUtils.rest( {
-					method: 'DELETE',
-					path: `/wp/v2/pwts_template/${ template.id }`,
-					params: { force: true },
-				} )
-			)
-		);
+	test.beforeEach( async ( { page, requestUtils } ) => {
+		guards = attachRuntimeGuards( page );
+		await resetSite( requestUtils );
 	} );
 
-	test.afterEach( async ( { requestUtils } ) => {
-		await deactivatePluginFile( requestUtils, POLYLANG_PLUGIN );
-		await expectPluginStatus( requestUtils, POLYLANG_PLUGIN, 'inactive' );
+	test.afterEach( async () => {
+		guards.assertClean();
 	} );
 
-	test( 'renders a selected post through an assigned template on the frontend', async ( {
+	test( 'renders explicit template placeholders and whole-clickable link', async ( {
 		page,
 		requestUtils,
 	} ) => {
@@ -77,23 +34,11 @@ test.describe( 'PressWOW Teaser System frontend rendering', () => {
 			title: 'E2E Teaser Target',
 			excerpt: 'Short teaser summary.',
 		} );
-
-		const template = await requestUtils.rest( {
-			method: 'POST',
-			path: '/wp/v2/pwts_template',
-			data: {
-				status: 'publish',
-				title: 'E2E Frontend Template',
-				content:
-					'<!-- wp:paragraph --><p>Featured: %title%</p><!-- /wp:paragraph --><!-- wp:paragraph --><p>%excerpt%</p><!-- /wp:paragraph --><!-- wp:paragraph --><p>%link%</p><!-- /wp:paragraph -->',
-				meta: {
-					_pwts_assigned_post_types: [ 'post' ],
-					_pwts_default_post_types: [ 'post' ],
-					_pwts_whole_clickable: true,
-				},
-			},
+		const template = await createTemplate( requestUtils, {
+			title: 'E2E Frontend Template',
+			content:
+				'<!-- wp:paragraph --><p>Featured: %title%</p><!-- /wp:paragraph --><!-- wp:paragraph --><p>%excerpt%</p><!-- /wp:paragraph --><!-- wp:paragraph --><p>%link%</p><!-- /wp:paragraph -->',
 		} );
-
 		const landingPage = await requestUtils.createPage( {
 			status: 'publish',
 			title: 'E2E Teaser Page',
@@ -104,37 +49,36 @@ test.describe( 'PressWOW Teaser System frontend rendering', () => {
 
 		const teaser = page.locator( '[data-pwts-teaser]' );
 		await expect( teaser ).toBeVisible();
-		await expect( teaser ).toHaveAttribute( 'data-pwts-post-id', String( selectedPost.id ) );
-		await expect( teaser ).toHaveAttribute( 'data-pwts-template-id', String( template.id ) );
-		await expect( teaser.getByRole( 'link' ) ).toHaveAttribute( 'href', selectedPost.link );
+		await expect( teaser ).toHaveAttribute(
+			'data-pwts-post-id',
+			String( selectedPost.id )
+		);
+		await expect( teaser ).toHaveAttribute(
+			'data-pwts-template-id',
+			String( template.id )
+		);
+		await expect( teaser.locator( 'a.pwts-teaser__link' ) ).toHaveAttribute(
+			'href',
+			selectedPost.link
+		);
 		await expect( teaser ).toContainText( 'Featured: E2E Teaser Target' );
 		await expect( teaser ).toContainText( 'Short teaser summary.' );
 		await expect( teaser ).toContainText( selectedPost.link );
 	} );
 
-	test( 'resolves the default template when a block stores template ID zero', async ( {
+	test( 'resolves the default template when templateId is 0 and omits whole-clickable wrapper when disabled', async ( {
 		page,
 		requestUtils,
 	} ) => {
 		const selectedPost = await requestUtils.createPost( {
 			status: 'publish',
 			title: 'E2E Default Template Target',
-			excerpt: 'Default template excerpt.',
 		} );
-		const template = await requestUtils.rest( {
-			method: 'POST',
-			path: '/wp/v2/pwts_template',
-			data: {
-				status: 'publish',
-				title: 'E2E Frontend Default Template',
-				content:
-					'<!-- wp:paragraph --><p>Default frontend template: %title%</p><!-- /wp:paragraph -->',
-				meta: {
-					_pwts_assigned_post_types: [ 'post' ],
-					_pwts_default_post_types: [ 'post' ],
-					_pwts_whole_clickable: false,
-				},
-			},
+		const template = await createTemplate( requestUtils, {
+			title: 'E2E Frontend Default Template',
+			content:
+				'<!-- wp:paragraph --><p>Default frontend template: %title%</p><!-- /wp:paragraph -->',
+			meta: { _pwts_whole_clickable: false },
 		} );
 		const landingPage = await requestUtils.createPage( {
 			status: 'publish',
@@ -152,75 +96,141 @@ test.describe( 'PressWOW Teaser System frontend rendering', () => {
 		await expect( teaser ).toContainText(
 			'Default frontend template: E2E Default Template Target'
 		);
+		await expect( teaser.locator( 'a.pwts-teaser__link' ) ).toHaveCount( 0 );
 	} );
 
-	test( 'uses draft templates and skips trashed templates on the frontend', async ( {
-		page,
+	test( 'renders draft templates, skips trashed templates, and hides non-public targets from anonymous visitors', async ( {
+		browser,
 		requestUtils,
 	} ) => {
-		const selectedPost = await requestUtils.createPost( {
+		const publicPost = await requestUtils.createPost( {
 			status: 'publish',
-			title: 'E2E Draft Template Target',
+			title: 'E2E Anonymous Visible Target',
+		} );
+		const privatePost = await requestUtils.createPost( {
+			status: 'private',
+			title: 'E2E Anonymous Secret Private',
+		} );
+		const draftPost = await requestUtils.createPost( {
+			status: 'draft',
+			title: 'E2E Anonymous Secret Draft',
 		} );
 		const selectedPage = await requestUtils.createPage( {
 			status: 'publish',
 			title: 'E2E Trashed Template Target',
 			content: '',
 		} );
-		const draftTemplate = await requestUtils.rest( {
-			method: 'POST',
-			path: '/wp/v2/pwts_template',
-			data: {
-				status: 'draft',
-				title: 'E2E Draft Frontend Template',
-				content:
-					'<!-- wp:paragraph --><p>Draft status template: %title%</p><!-- /wp:paragraph -->',
-				meta: {
-					_pwts_assigned_post_types: [ 'post' ],
-					_pwts_default_post_types: [ 'post' ],
-					_pwts_whole_clickable: false,
-				},
-			},
+		const draftTemplate = await createTemplate( requestUtils, {
+			status: 'draft',
+			title: 'E2E Draft Frontend Template',
+			content:
+				'<!-- wp:paragraph --><p>Draft status template: %title%</p><!-- /wp:paragraph -->',
+			meta: { _pwts_whole_clickable: false },
 		} );
-		const trashTemplate = await requestUtils.rest( {
-			method: 'POST',
-			path: '/wp/v2/pwts_template',
-			data: {
-				status: 'publish',
-				title: 'E2E Trashed Frontend Template',
-				content:
-					'<!-- wp:paragraph --><p>Trash status template: %title%</p><!-- /wp:paragraph -->',
-				meta: {
-					_pwts_assigned_post_types: [ 'page' ],
-					_pwts_default_post_types: [ 'page' ],
-					_pwts_whole_clickable: false,
-				},
+		const trashTemplate = await createTemplate( requestUtils, {
+			title: 'E2E Trashed Frontend Template',
+			content:
+				'<!-- wp:paragraph --><p>Trash status template: %title%</p><!-- /wp:paragraph -->',
+			meta: {
+				_pwts_assigned_post_types: [ 'page' ],
+				_pwts_default_post_types: [ 'page' ],
+				_pwts_whole_clickable: false,
 			},
 		} );
 		await requestUtils.rest( {
 			method: 'DELETE',
-			path: `/wp/v2/pwts_template/${ trashTemplate.id }`,
+			path: `/wp/v2/${ TEMPLATE_REST_BASE }/${ trashTemplate.id }`,
 		} );
 		const landingPage = await requestUtils.createPage( {
 			status: 'publish',
-			title: 'E2E Template Status Page',
+			title: 'E2E Anonymous Frontend Page',
 			content: [
-				`<!-- wp:pwts/teaser {"postId":${ selectedPost.id },"templateId":${ draftTemplate.id }} /-->`,
+				`<!-- wp:pwts/teaser {"postId":${ publicPost.id },"templateId":${ draftTemplate.id }} /-->`,
+				`<!-- wp:pwts/teaser {"postId":${ privatePost.id },"templateId":${ draftTemplate.id }} /-->`,
+				`<!-- wp:pwts/teaser {"postId":${ draftPost.id },"templateId":${ draftTemplate.id }} /-->`,
+				`<!-- wp:pwts/teaser {"postId":999999,"templateId":${ draftTemplate.id }} /-->`,
 				`<!-- wp:pwts/teaser {"postId":${ selectedPage.id },"templateId":${ trashTemplate.id }} /-->`,
 			].join( '\n\n' ),
 		} );
 
+		const anonContext = await browser.newContext( {
+			storageState: { cookies: [], origins: [] },
+		} );
+		const anonPage = await anonContext.newPage();
+		const anonGuards = attachRuntimeGuards( anonPage );
+
+		try {
+			await anonPage.goto( landingPage.link );
+
+			const teasers = anonPage.locator( '[data-pwts-teaser]' );
+			await expect( teasers ).toHaveCount( 1 );
+			await expect( teasers.first() ).toHaveAttribute(
+				'data-pwts-template-id',
+				String( draftTemplate.id )
+			);
+			await expect( teasers.first() ).toContainText(
+				'Draft status template: E2E Anonymous Visible Target'
+			);
+			await expect(
+				anonPage.locator( '.pwts-teaser-notice' )
+			).toHaveCount( 0 );
+			await expect( anonPage.locator( 'body' ) ).not.toContainText(
+				'E2E Anonymous Secret'
+			);
+			await expect(
+				anonPage.locator(
+					'style#pwts-teaser-style-inline-css, link[href*="blocks/teaser/teaser.css"]'
+				)
+			).toHaveCount( 1 );
+			const focusRadius = await teasers
+				.first()
+				.evaluate( ( el ) =>
+					getComputedStyle( el )
+						.getPropertyValue( '--pwts-focus-radius' )
+						.trim()
+				);
+			expect( focusRadius ).toBe( '4px' );
+			anonGuards.assertClean();
+		} finally {
+			await anonContext.close();
+		}
+	} );
+
+	test( 'renders a post image override attachment instead of the featured image', async ( {
+		page,
+		requestUtils,
+	} ) => {
+		const originalImage = await uploadPng(
+			requestUtils,
+			'pwts-original.png'
+		);
+		const overrideImage = await uploadPng(
+			requestUtils,
+			'pwts-override.png'
+		);
+		const selectedPost = await requestUtils.createPost( {
+			status: 'publish',
+			title: 'E2E Image Override Target',
+			featured_media: originalImage.id,
+			meta: { _pwts_image_override_id: overrideImage.id },
+		} );
+		const template = await createTemplate( requestUtils, {
+			title: 'E2E Image Override Template',
+			content:
+				'<!-- wp:post-featured-image /--><!-- wp:paragraph --><p>Image override: %title%</p><!-- /wp:paragraph -->',
+			meta: { _pwts_whole_clickable: false },
+		} );
+		const landingPage = await requestUtils.createPage( {
+			status: 'publish',
+			title: 'E2E Image Override Landing Page',
+			content: `<!-- wp:pwts/teaser {"postId":${ selectedPost.id },"templateId":${ template.id }} /-->`,
+		} );
+
 		await page.goto( landingPage.link );
 
-		const teasers = page.locator( '[data-pwts-teaser]' );
-		await expect( teasers ).toHaveCount( 1 );
-		await expect( teasers.first() ).toHaveAttribute(
-			'data-pwts-template-id',
-			String( draftTemplate.id )
+		await expect( page.locator( '[data-pwts-teaser] img' ) ).toHaveAttribute(
+			'src',
+			overrideImage.source_url
 		);
-		await expect( teasers.first() ).toContainText(
-			'Draft status template: E2E Draft Template Target'
-		);
-		await expect( page.getByText( 'Trash status template:' ) ).toHaveCount( 0 );
 	} );
 } );

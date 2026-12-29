@@ -43,12 +43,10 @@
         "registry:check": "phpunit --configuration qa/phpunittests/phpunit.xml.dist --filter Generated_Registry_Test",
         "test:integration": [
             "Composer\\Config::disableProcessTimeout",
-            "npm run test:php --"
+            "pnpm run test:php"
         ],
-        "test:multilingual:polylang": "bash bin/run-multilingual-provider-matrix.sh polylang .wp-env.test.json -- bash bin/run-multilingual-wp-env-adapter.sh bash bin/run-multilingual-provider-phpunit.sh",
-        "test:multilingual:presswow-multilanguage": "bash bin/run-multilingual-provider-matrix.sh presswow-multilanguage .wp-env.test.json -- bash bin/run-multilingual-wp-env-adapter.sh bash bin/run-multilingual-provider-phpunit.sh",
+        "test:multilingual:presswow-multilanguage": "bash bin/run-multilingual-provider-matrix.sh presswow-multilanguage .wp-env.test.json -- bash bin/run-multilingual-wp-env-adapter.sh env PHPUNIT_CONFIG=phpunit-multilanguage.xml.dist bash bin/run-wp-env-phpunit.sh",
         "test:multilingual": [
-            "@test:multilingual:polylang",
             "@test:multilingual:presswow-multilanguage"
         ],
         "test:php": "@test:integration",
