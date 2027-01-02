@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "siteTitle": "PressWOW Teaser System Docs",
+  "siteTagline": "Documentation for PressWOW Teaser System",
+  "siteUrl": "https://plugins.presswow.com/docs/teasersystem/",
+  "theme": "presswow-docs",
+  "postTypes": {
+    "pages": {
+      "titlePattern": "%title% (| %parent%) | %site-title%"
+    }
+  },
+  "defaults": {
+    "feed": true
+  }
+}

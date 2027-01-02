@@ -98,6 +98,22 @@ describe( 'teaser block editor script', () => {
 		);
 		expect( settings.save() ).toBeNull();
 
+		// Category and block icons must be identical fill-based 24x24 SVGs so Gutenberg's `fill: currentColor` cannot collapse them into a solid square.
+		const categoryIcon = updateCategory.mock.calls[ 0 ][ 1 ].icon;
+		expect( categoryIcon ).toBe( settings.icon );
+		const iconMount = mount( settings.icon );
+		const svg = iconMount.container.querySelector( 'svg' );
+		const pathEl = svg.querySelector( 'path' );
+		expect( svg.getAttribute( 'viewBox' ) ).toBe( '0 0 24 24' );
+		expect( svg.getAttribute( 'fill' ) ).not.toBe( 'none' );
+		expect( svg.getAttribute( 'stroke' ) ).toBeNull();
+		expect( pathEl.getAttribute( 'fill' ) ).not.toBe( 'none' );
+		expect( pathEl.getAttribute( 'stroke' ) ).toBeNull();
+		expect(
+			pathEl.getAttribute( 'd' ).match( /[Zz]/g )?.length
+		).toBeGreaterThanOrEqual( 4 );
+		iconMount.unmount();
+
 		const mounted = mount(
 			el( Edit, { attributes: {}, setAttributes: jest.fn() } )
 		);

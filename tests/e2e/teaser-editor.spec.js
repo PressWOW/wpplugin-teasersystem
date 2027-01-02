@@ -155,6 +155,67 @@ test.describe( 'PressWOW Teaser System editor workflows', () => {
 			editor.canvas.locator( '.pwts-editor-empty' )
 		).toBeVisible();
 
+		// Verify the block icon renders with hollow interior cutouts under WordPress Gutenberg's `fill: currentColor` rule.
+		await editor.openDocumentSettingsSidebar();
+		const blockIcon = page
+			.locator( '.block-editor-block-card .block-editor-block-icon svg' )
+			.first();
+		await expect( blockIcon ).toBeVisible();
+		const iconPixels = await blockIcon.evaluate( async ( svg ) => {
+			const svgStyle = window.getComputedStyle( svg );
+			const path = svg.querySelector( 'path' );
+			const pathStyle = path ? window.getComputedStyle( path ) : svgStyle;
+			const clone = svg.cloneNode( true );
+			clone.setAttribute( 'xmlns', 'http://www.w3.org/2000/svg' );
+			clone.setAttribute( 'width', '24' );
+			clone.setAttribute( 'height', '24' );
+			clone.style.fill = svgStyle.fill;
+			clone.style.stroke = svgStyle.stroke;
+			const clonedPath = clone.querySelector( 'path' );
+			if ( clonedPath ) {
+				clonedPath.style.fill = pathStyle.fill;
+				clonedPath.style.stroke = pathStyle.stroke;
+			}
+
+			const img = new window.Image();
+			await new Promise( ( resolve, reject ) => {
+				img.onload = resolve;
+				img.onerror = reject;
+				img.src =
+					'data:image/svg+xml;charset=utf-8,' +
+					encodeURIComponent(
+						new window.XMLSerializer().serializeToString( clone )
+					);
+			} );
+			const canvas = document.createElement( 'canvas' );
+			canvas.width = 24;
+			canvas.height = 24;
+			const ctx = canvas.getContext( '2d' );
+			ctx.drawImage( img, 0, 0, 24, 24 );
+			const alphaAt = ( x, y ) =>
+				ctx.getImageData( x, y, 1, 1 ).data[ 3 ];
+			return {
+				stroke: pathStyle.stroke,
+				topBorder: alphaAt( 12, 3 ),
+				topWindow: alphaAt( 12, 7 ),
+				divider: alphaAt( 12, 11 ),
+				titleBar: alphaAt( 12, 14 ),
+				lineGap: alphaAt( 12, 15 ),
+				excerptBar: alphaAt( 10, 17 ),
+				excerptEmptyRight: alphaAt( 16, 17 ),
+				bottomBorder: alphaAt( 12, 20 ),
+			};
+		} );
+		expect( iconPixels.stroke ).toBe( 'none' );
+		expect( iconPixels.topBorder ).toBeGreaterThan( 0 );
+		expect( iconPixels.topWindow ).toBe( 0 );
+		expect( iconPixels.divider ).toBeGreaterThan( 0 );
+		expect( iconPixels.titleBar ).toBeGreaterThan( 0 );
+		expect( iconPixels.lineGap ).toBe( 0 );
+		expect( iconPixels.excerptBar ).toBeGreaterThan( 0 );
+		expect( iconPixels.excerptEmptyRight ).toBe( 0 );
+		expect( iconPixels.bottomBorder ).toBeGreaterThan( 0 );
+
 		await chooseLinkedPostFromToolbar(
 			page,
 			editor,

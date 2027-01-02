@@ -30,9 +30,37 @@ function loadEditorScript( options = {} ) {
 	const registerPlugin = jest.fn();
 	const setMetaSpy = jest.fn();
 	const initialMeta = options.meta || {};
-	const media = options.media || null;
+	const mediaState = {
+		media: options.media || null,
+		isResolving: Boolean( options.isResolvingMedia ),
+		hasFinishedResolution:
+			options.hasFinishedMediaResolution !== undefined
+				? options.hasFinishedMediaResolution
+				: ! options.isResolvingMedia,
+		hasResolutionFailed: Boolean( options.hasMediaResolutionFailed ),
+	};
 	const currentPostType = options.currentPostType || 'post';
 	const currentPostId = options.currentPostId || 10;
+	const coreStore = {
+		getEntityRecord: jest.fn( ( kind, name, id ) =>
+			'postType' === kind && 'attachment' === name && id
+				? mediaState.media
+				: null
+		),
+		isResolving: jest.fn( ( selectorName ) =>
+			'getEntityRecord' === selectorName ? mediaState.isResolving : false
+		),
+		hasFinishedResolution: jest.fn( ( selectorName ) =>
+			'getEntityRecord' === selectorName
+				? mediaState.hasFinishedResolution
+				: true
+		),
+		hasResolutionFailed: jest.fn( ( selectorName ) =>
+			'getEntityRecord' === selectorName
+				? mediaState.hasResolutionFailed
+				: false
+		),
+	};
 
 	const select = jest.fn( ( store ) => {
 		if ( 'core/editor' === store ) {
@@ -42,13 +70,7 @@ function loadEditorScript( options = {} ) {
 			};
 		}
 		if ( 'core' === store ) {
-			return {
-				getEntityRecord: jest.fn( ( kind, name, id ) =>
-					'postType' === kind && 'attachment' === name && id
-						? media
-						: null
-				),
-			};
+			return coreStore;
 		}
 		return {};
 	} );
@@ -102,7 +124,9 @@ function loadEditorScript( options = {} ) {
 
 	return {
 		Panel: registerPlugin.mock.calls[ 0 ][ 1 ].render,
+		coreStore,
 		hooks,
+		mediaState,
 		registerPlugin,
 		removeEditorPanel,
 		setMetaSpy,
@@ -128,8 +152,25 @@ describe( 'teaser document panel script', () => {
 
 		expect( registerPlugin ).toHaveBeenCalledWith(
 			'pwts-teaser-settings',
-			expect.objectContaining( { render: expect.any( Function ) } )
+			expect.objectContaining( {
+				icon: expect.anything(),
+				render: expect.any( Function ),
+			} )
 		);
+
+		// Plugin icon must be a fill-based 24x24 SVG so Gutenberg's `fill: currentColor` cannot collapse it into a solid square.
+		const iconMount = mount( registerPlugin.mock.calls[ 0 ][ 1 ].icon );
+		const svg = iconMount.container.querySelector( 'svg' );
+		const pathEl = svg.querySelector( 'path' );
+		expect( svg.getAttribute( 'viewBox' ) ).toBe( '0 0 24 24' );
+		expect( svg.getAttribute( 'fill' ) ).not.toBe( 'none' );
+		expect( svg.getAttribute( 'stroke' ) ).toBeNull();
+		expect( pathEl.getAttribute( 'fill' ) ).not.toBe( 'none' );
+		expect( pathEl.getAttribute( 'stroke' ) ).toBeNull();
+		expect(
+			pathEl.getAttribute( 'd' ).match( /[Zz]/g )?.length
+		).toBeGreaterThanOrEqual( 4 );
+		iconMount.unmount();
 
 		const mounted = mount( el( Panel ) );
 		const assignedBoxes = mounted.container.querySelectorAll(
@@ -272,5 +313,81 @@ describe( 'teaser document panel script', () => {
 		pending.resolve( [ { id: 84, title: 'Late', translationIds: [ 42 ] } ] );
 		await flushPromises();
 		expect( late.setMetaSpy ).not.toHaveBeenCalled();
+	} );
+
+	it( 'shows spinner only while image override attachment resolves and clears spinner for deleted attachments', async () => {
+		const { Panel, coreStore, mediaState, setMetaSpy } = loadEditorScript( {
+			currentPostType: 'post',
+			media: null,
+			isResolvingMedia: false,
+			hasFinishedMediaResolution: false,
+			meta: { [ metaKeys.imageOverrideId ]: 999 },
+		} );
+
+		const mounted = mount( el( Panel ) );
+		await flushPromises();
+
+		const expectedArgs = [ 'postType', 'attachment', 999 ];
+		expect( coreStore.getEntityRecord ).toHaveBeenCalledWith(
+			...expectedArgs
+		);
+		expect( coreStore.isResolving ).toHaveBeenCalledWith(
+			'getEntityRecord',
+			expectedArgs
+		);
+		expect( coreStore.hasFinishedResolution ).toHaveBeenCalledWith(
+			'getEntityRecord',
+			expectedArgs
+		);
+		expect(
+			mounted.container.querySelector( '[data-spinner="1"]' )
+		).not.toBeNull();
+		expect( mounted.container.querySelector( 'img' ) ).toBeNull();
+
+		const getButtonLabels = () =>
+			Array.from( mounted.container.querySelectorAll( 'button' ) ).map(
+				( btn ) => btn.textContent
+			);
+		expect( getButtonLabels() ).toEqual( [ 'Replace image', 'Remove' ] );
+
+		// Spinner remains visible while the attachment request is in flight.
+		mediaState.isResolving = true;
+		mounted.rerender( el( Panel ) );
+		expect(
+			mounted.container.querySelector( '[data-spinner="1"]' )
+		).not.toBeNull();
+
+		// Resolution finishes without an attachment (deleted or unreadable).
+		mediaState.isResolving = false;
+		mediaState.hasFinishedResolution = true;
+		mounted.rerender( el( Panel ) );
+
+		expect(
+			mounted.container.querySelector( '[data-spinner="1"]' )
+		).toBeNull();
+		expect( mounted.container.querySelector( 'img' ) ).toBeNull();
+		expect( getButtonLabels() ).toEqual( [ 'Replace image', 'Remove' ] );
+
+		// Resolution failure also clears the spinner even if hasFinishedResolution is false.
+		mediaState.hasFinishedResolution = false;
+		mediaState.hasResolutionFailed = true;
+		mounted.rerender( el( Panel ) );
+
+		expect(
+			mounted.container.querySelector( '[data-spinner="1"]' )
+		).toBeNull();
+		expect( getButtonLabels() ).toEqual( [ 'Replace image', 'Remove' ] );
+
+		// Remove button continues to clear the stale attachment ID.
+		act( () => {
+			mounted.container
+				.querySelector( 'button[data-destructive="1"]' )
+				.click();
+		} );
+		expect( setMetaSpy ).toHaveBeenLastCalledWith(
+			expect.objectContaining( { [ metaKeys.imageOverrideId ]: 0 } )
+		);
+		expect( getButtonLabels() ).toEqual( [ 'Select image' ] );
+		mounted.unmount();
 	} );
 } );
